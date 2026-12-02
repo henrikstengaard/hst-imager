@@ -58,6 +58,13 @@ public class PartitionViewModel : ViewModelBase
     private string _fastFileSystemPath = string.Empty;
     private bool _useExperimental;
 
+    // calculation of min size for one partition at a time, which runs in background
+    private PartitionEntryViewModel? _editedPartition;
+    private PartitionEntryViewModel? _minSizePartition;
+    private CancellationTokenSource? _minSizeCancellation;
+    private Task _minSizeTask = Task.CompletedTask;
+    private bool _isApplying;
+
     private ObservableCollection<string> _pendingOperations = [];
     private ObservableCollection<string> _validationErrors = [];
 
@@ -488,7 +495,7 @@ public class PartitionViewModel : ViewModelBase
                 var maxExistingSize = Math.Min(_layout.AlignDown(upper) - _selectedPartition.Start,
                     Math.Max(size, _layout.GetMaxPartitionSize(
                         _selectedPartition.ExistingDosType.ToLowerInvariant(), _useExperimental)));
-                return $"Max size {MediaOptions.FormatBytes(maxExistingSize)}. Min size depends on files in partition and is checked, before changes are applied.";
+                return $"{FormatMinSize(_selectedPartition)} Max size {MediaOptions.FormatBytes(maxExistingSize)}.";
             }
 
             var maxSize = Math.Min(upper - _layout.AlignUp(lower),
@@ -496,6 +503,15 @@ public class PartitionViewModel : ViewModelBase
             return $"Min size {MediaOptions.FormatBytes(_layout.MinPartitionSize)}, max size {MediaOptions.FormatBytes(maxSize)}.";
         }
     }
+
+    private static string FormatMinSize(PartitionEntryViewModel partition) => partition switch
+    {
+        { MinSize: { } minSize } when PartitionFileSystems.IsPfs3(partition.ExistingDosType.ToLowerInvariant()) =>
+            $"Min size {MediaOptions.FormatBytes(minSize)} for files and PFS3 reserved area, which can't be shrunk.",
+        { MinSize: { } minSize } => $"Min size {MediaOptions.FormatBytes(minSize)} for files in partition.",
+        { MinSizeError: { } error } => $"Min size can't be calculated: {error.TrimEnd('.')}.",
+        _ => "Calculating min size, which can take a while for large partitions."
+    };
 
     public string SelectedPartitionTitle => _selectedPartition == null
         ? string.Empty
@@ -739,6 +755,77 @@ public class PartitionViewModel : ViewModelBase
         if (segment != null)
             SetSelectedSegment(segment);
         UpdatePending();
+        UpdateMinSizeCalculation();
+    }
+
+    // ─── Min size of existing partitions ──────────────────────────────────────
+
+    /// <summary>
+    /// Start calculating min size for partition being edited or partitions shrunk, if it isn't known. Calculation is
+    /// cancelled, when it's no longer needed, as it reads from disk.
+    /// </summary>
+    private void UpdateMinSizeCalculation()
+    {
+        var (table, partition) = _isApplying ? default : FindPartitionWithUnknownMinSize();
+        if (ReferenceEquals(partition, _minSizePartition))
+            return;
+
+        _minSizeCancellation?.Cancel();
+        _minSizeCancellation = null;
+        _minSizePartition = partition;
+
+        if (table == null || partition is not { Number: { } number })
+            return;
+
+        _minSizeCancellation = new CancellationTokenSource();
+        _minSizeTask = CalculateMinSizeAsync(_minSizeTask, partition, table.Path, Source.Byteswap, number,
+            _minSizeCancellation);
+    }
+
+    private (DiskPartitionTable? Table, PartitionEntryViewModel? Partition) FindPartitionWithUnknownMinSize()
+    {
+        var partitions = ActiveTables.Where(x => x.Layout.IsRdb)
+            .SelectMany(table => table.Layout.Partitions.Select(partition => (Table: table, Partition: partition)))
+            .Where(x => x.Partition is { IsMinSizeUnknown: true, Number: not null })
+            .ToList();
+        var found = partitions.FindIndex(x => ReferenceEquals(x.Partition, _editedPartition));
+        if (found < 0)
+            found = partitions.FindIndex(x => x.Partition.IsShrunk);
+        return found < 0 ? default : partitions[found];
+    }
+
+    private async Task CalculateMinSizeAsync(Task previous, PartitionEntryViewModel partition, string path,
+        bool byteswap, int partitionNumber, CancellationTokenSource cancellation)
+    {
+        await previous;
+
+        using var _ = cancellation;
+        var token = cancellation.Token;
+        long? minSize = null;
+        string? error = null;
+        try
+        {
+            if (!token.IsCancellationRequested)
+                minSize = await Task.Run(() =>
+                    _imagingService.GetMinPartitionSizeAsync(path, byteswap, partitionNumber, token), token);
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+        }
+
+        // cancelled calculations are replaced, so result is ignored
+        if (token.IsCancellationRequested)
+            return;
+
+        _minSizePartition = null;
+        _minSizeCancellation = null;
+
+        // only min size text is raised, as raising size being edited resets it
+        partition.SetMinSize(minSize, error);
+        this.RaisePropertyChanged(nameof(EditorMaxSizeText));
+        UpdatePending();
+        UpdateMinSizeCalculation();
     }
 
     // ─── Changes ─────────────────────────────────────────────────────────────
@@ -926,11 +1013,21 @@ public class PartitionViewModel : ViewModelBase
         var state = partition.GetState();
         var sizeUnit = SizeUnit;
 
-        if (await ShowPartitionDialogAsync(layout, partition))
-            return;
+        _editedPartition = partition;
+        UpdateMinSizeCalculation();
+        try
+        {
+            if (await ShowPartitionDialogAsync(layout, partition))
+                return;
 
-        layout.RestorePartition(partition, state);
-        SizeUnit = sizeUnit;
+            layout.RestorePartition(partition, state);
+            SizeUnit = sizeUnit;
+        }
+        finally
+        {
+            _editedPartition = null;
+            UpdateMinSizeCalculation();
+        }
     }
 
     /// <summary>
@@ -1076,6 +1173,7 @@ public class PartitionViewModel : ViewModelBase
         SyncRigidDiskBlockReservations();
         RebuildSegments();
         UpdatePending();
+        UpdateMinSizeCalculation();
     }
 
     /// <summary>
@@ -1472,6 +1570,11 @@ public class PartitionViewModel : ViewModelBase
             errors.Add(
                 $"Partition {partition.DeviceName} is larger than PFS3 max partition size of {MediaOptions.FormatBytes(layout.Pfs3MaxPartitionSize)}. Reduce size or use PFS3 experimental partition sizes");
 
+        // partition can be shrunk to less than min size, before min size is calculated
+        foreach (var partition in layout.Partitions.Where(x => x.IsShrunk && x.Size < x.MinSize))
+            errors.Add(
+                $"Partition #{partition.Number}{FormatDeviceName(partition)} can't be shrunk to {MediaOptions.FormatBytes(partition.Size)}, min size is {MediaOptions.FormatBytes(partition.MinSize!.Value)}{location}");
+
         foreach (var deviceName in layout.Partitions
                      .Where(x => !string.IsNullOrWhiteSpace(x.DeviceName))
                      .GroupBy(x => x.DeviceName, StringComparer.OrdinalIgnoreCase)
@@ -1517,16 +1620,29 @@ public class PartitionViewModel : ViewModelBase
                 $"Do you want to apply {_pendingOperations.Count} pending operation(s) to {sourceTypeFormatted} '{name}'? Data on initialized disk, deleted and formatted partitions will be lost.{resizeWarning}"))
             return;
 
-        await Progress.RunAsync($"Partitioning {sourceTypeFormatted} '{name}'", async (progress, token) =>
+        _isApplying = true;
+        try
         {
-            foreach (var plan in plans)
-            {
-                token.ThrowIfCancellationRequested();
-                await _imagingService.PartitionAsync(plan, progress, token);
-            }
-        });
+            // stop calculating min size, so disk isn't in use when changing it
+            UpdateMinSizeCalculation();
+            var minSizeTask = _minSizeTask;
 
-        await LoadAsync(Source.Path);
+            await Progress.RunAsync($"Partitioning {sourceTypeFormatted} '{name}'", async (progress, token) =>
+            {
+                await minSizeTask;
+                foreach (var plan in plans)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await _imagingService.PartitionAsync(plan, progress, token);
+                }
+            });
+
+            await LoadAsync(Source.Path);
+        }
+        finally
+        {
+            _isApplying = false;
+        }
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────

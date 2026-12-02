@@ -95,7 +95,7 @@
                                        AddPartitionCommand="{Binding AddPartitionToCommand}"
                                        EditPartitionCommand="{Binding EditPartitionCommand}" />
           <TextBlock Classes="field-help" TextWrapping="Wrap"
-                     Text="Click a partition to select it and double click it to edit it or click unallocated space to add a partition. Drag edges of new partitions to resize them and drag new partitions to move them." />
+                     Text="Click a partition to select it and double click it to edit it or click unallocated space to add a partition. Drag edges of new partitions to resize them and drag new partitions to move them. Drag right edge of existing Rigid Disk Block partitions to resize them." />
 
           <!-- List view -->
           <DataGrid x:Name="PartitionsGrid" ItemsSource="{Binding Segments}"

@@ -365,6 +365,7 @@
             rdbPartCommand.Add(CreateRdbPartKill());
             rdbPartCommand.Add(CreateRdbPartMove());
             rdbPartCommand.Add(CreateRdbPartResize());
+            rdbPartCommand.Add(CreateRdbPartMinSize());
             rdbPartCommand.Add(CreateRdbPartFormat());
 
             return rdbPartCommand;
@@ -889,6 +890,31 @@
             command.Add(startCylinderOption);
             command.Add(useExperimentalOption);
             command.Add(dryRunOption);
+
+            return command;
+        }
+
+        private static Command CreateRdbPartMinSize()
+        {
+            var pathArgument = new Argument<string>("Path")
+            {
+                Description = "Path to physical drive or image file."
+            };
+
+            var partitionNumberArgument = new Argument<int>("PartitionNumber")
+            {
+                Description = "Partition number to calculate min size for."
+            };
+
+            var command = new Command("min-size", "Calculate min size partition can be resized to.");
+            command.SetAction((ParseResult ctx) =>
+            {
+                var path = ctx.GetValue(pathArgument);
+                var partitionNumber = ctx.GetValue(partitionNumberArgument);
+                return CommandHandler.RdbPartMinSize(path, partitionNumber);
+            });
+            command.Add(pathArgument);
+            command.Add(partitionNumberArgument);
 
             return command;
         }

@@ -370,6 +370,29 @@ public class PartitionEntryViewModel : ReactiveObject
 
     public bool IsResized => ResizableSize.HasValue && _size != ResizableSize;
     public bool IsExpanded => IsResized && _size > ResizableSize;
+    public bool IsShrunk => IsResized && _size < ResizableSize;
+
+    /// <summary>
+    /// Min size existing partition can be resized to, which depends on files in it. Null, until it's calculated.
+    /// </summary>
+    public long? MinSize { get; private set; }
+
+    /// <summary>
+    /// Error from calculating min size, e.g. when file system has errors.
+    /// </summary>
+    public string? MinSizeError { get; private set; }
+
+    /// <summary>
+    /// Existing partition can be resized and its min size isn't calculated.
+    /// </summary>
+    public bool IsMinSizeUnknown => CanResize && MinSize == null && MinSizeError == null;
+
+    public void SetMinSize(long? minSize, string? error)
+    {
+        MinSize = minSize;
+        MinSizeError = error;
+        this.RaisePropertyChanged(nameof(MinSize));
+    }
 
     /// <summary>
     /// Bios type of existing master boot record partition.
@@ -2032,11 +2055,11 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Min size partition can be resized to. Size used by file system in existing partitions isn't known and is
-    /// checked, before changes are applied.
+    /// Min size partition can be resized to. Min size of existing partitions is calculated in background and is
+    /// checked, before changes are applied, if it isn't known.
     /// </summary>
     public long GetMinSize(PartitionEntryViewModel partition) =>
-        Math.Min(MinPartitionSize, partition.ResizableSize ?? MinPartitionSize);
+        Math.Min(partition.MinSize ?? MinPartitionSize, partition.ResizableSize ?? MinPartitionSize);
 
     /// <summary>
     /// Resize end of new partition or existing partition, which can be resized, keeping its start.
@@ -2399,11 +2422,11 @@ public class PartitionLayout
         return $"Work{number}";
     }
 
-    // range changes are raised by layout, so a resize raises changed once
+    // range changes are raised by layout, so a resize raises changed once. min size doesn't change layout
     private void OnPartitionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(PartitionEntryViewModel.Start) or nameof(PartitionEntryViewModel.Size)
-            or nameof(PartitionEntryViewModel.End))
+            or nameof(PartitionEntryViewModel.End) or nameof(PartitionEntryViewModel.MinSize))
             return;
 
         // partitions to format keep their size, unless space after a shrunk partition is used by another partition.

@@ -747,6 +747,13 @@ namespace Hst.Imager.ConsoleApp
                 dryRun));
         }
 
+        public static async Task RdbPartMinSize(string path, int partitionNumber)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new RdbPartMinSizeCommand(GetLogger<RdbPartMinSizeCommand>(), commandHelper,
+                await GetPhysicalDrives(), path, partitionNumber));
+        }
+
         public static async Task BlockRead(string path, string outputPath, int blockSize, bool used, long? start, long? end)
         {
             using var commandHelper = GetCommandHelper();

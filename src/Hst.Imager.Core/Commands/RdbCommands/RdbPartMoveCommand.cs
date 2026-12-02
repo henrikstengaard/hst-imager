@@ -139,7 +139,11 @@ namespace Hst.Imager.Core.Commands.RdbCommands
 
             // move can't be cancelled, as stopping between writes can leave file system damaged
             var moveResult = await RdbPartitionFileSystemHelper.Move(stream, partitionBlock, partitionNumber,
-                new PartitionMoveOptions { NewLowCyl = startCylinder }, CancellationToken.None);
+                new PartitionMoveOptions
+                {
+                    NewLowCyl = startCylinder,
+                    Progress = new RdbPartitionProgress(this, OnInformationMessage)
+                }, CancellationToken.None);
             if (moveResult.IsFaulted)
             {
                 return new Result(moveResult.Error);

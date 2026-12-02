@@ -247,15 +247,38 @@ public class ImagingService : IImagingService
         // partition numbers after deleting partitions, which decrease numbers of partitions after them
         int GetNumberAfterDelete(int number) => number - plan.DeletePartitionNumbers.Count(x => x < number);
 
-        Task ResizePartition(int partitionNumber, long size, bool dryRun) =>
-            Run(new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
-                physicalDrives, path, partitionNumber, new Size(size, Unit.Bytes), null, plan.UseExperimental, dryRun));
+        // resize reports stages and data processed, which is shown as progress within its step
+        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun)
+        {
+            var command = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
+                physicalDrives, path, partitionNumber, new Size(resize.Size, Unit.Bytes), null, plan.UseExperimental,
+                dryRun);
+            var resizeStage = string.Empty;
+            command.StageChanged += (_, message) =>
+            {
+                resizeStage = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}: {message}";
+                progress.Report(new ProgressModel
+                {
+                    Title = "Partitioning",
+                    Stage = resizeStage,
+                    IsIndeterminate = true
+                });
+            };
+            command.DataProcessed += (_, args) =>
+            {
+                var progressModel = MapProgress("Partitioning", args, resizeStage);
+                progressModel.PercentComplete =
+                    Math.Min(99.9, 100d / steps * (stepsExecuted + args.PercentComplete / 100));
+                progress.Report(progressModel);
+            };
+            await Run(command);
+        }
 
         ReportStep();
 
         // check all partitions can be shrunk before anything is changed, as files might not fit in new size
         foreach (var resize in shrinkPartitions)
-            await ResizePartition(resize.Number, resize.Size, true);
+            await ResizePartition(resize, resize.Number, true);
 
         // initialize partition table
         if (plan.Initialize)
@@ -302,7 +325,7 @@ public class ImagingService : IImagingService
 
         // shrink partitions before resizing rigid disk block, which frees space at end of it for shrinking it
         foreach (var resize in shrinkPartitions)
-            await ResizePartition(GetNumberAfterDelete(resize.Number), resize.Size, false);
+            await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
 
         // resize rigid disk block after deleting partitions, which frees space at end of rigid disk block for
         // shrinking it, and before adding partitions, which can use space of expanded rigid disk block
@@ -314,7 +337,7 @@ public class ImagingService : IImagingService
 
         // expand partitions, which can use space of deleted partitions and expanded rigid disk block
         foreach (var resize in expandPartitions)
-            await ResizePartition(GetNumberAfterDelete(resize.Number), resize.Size, false);
+            await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
 
         // update existing rigid disk block partitions before formatting to format with new block size
         foreach (var update in plan.UpdatePartitions.OrderBy(x => x.Number))
@@ -769,6 +792,19 @@ public class ImagingService : IImagingService
         ThrowIfFaulted(result);
 
         return report ?? throw new ImagingException("Recovery operation didn't return a report");
+    }
+
+    public async Task<long> GetMinPartitionSizeAsync(string path, bool byteswap, int partitionNumber,
+        CancellationToken cancellationToken)
+    {
+        // calculated in background without cache, so it doesn't use same cache files as running tasks
+        var physicalDrives = await GetPhysicalDrivesAsync();
+        using var commandHelper = new CommandHelper(_loggerFactory.CreateLogger<ICommandHelper>(),
+            _appState.IsAdministrator, _appState.Settings.SparseFiles, false, _appState.Settings.CacheType);
+        var command = new RdbPartMinSizeCommand(_loggerFactory.CreateLogger<RdbPartMinSizeCommand>(), commandHelper,
+            physicalDrives, string.Concat(byteswap ? "+bs:" : string.Empty, path), partitionNumber);
+        ThrowIfFaulted(await command.Execute(cancellationToken));
+        return command.MinSize;
     }
 
     private async Task<List<IPhysicalDrive>> GetPhysicalDrivesAsync()

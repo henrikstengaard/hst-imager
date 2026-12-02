@@ -556,6 +556,22 @@ Example of resizing partition number 2 to 1GB and moving it to start at cylinder
 hst.imager rdb part resize 4gb.vhd 2 1gb --start-cylinder 500
 ```
 
+## Calculate min size of partition in Rigid Disk Block
+
+Calculates the min size a partition in Rigid Disk Block can be resized to without changing it. It supports the same file systems as resizing a partition and checks the file system, which can take a while for large partitions.
+
+The min size depends on the files in the partition. PFS3 partitions have a reserved area, which can't be shrunk, so the min size can be much larger than the files in it. A partition resized to its min size has little or no free space left.
+
+Example of displaying usage for calculating min size of a partition in Rigid Disk Block:
+```
+hst.imager rdb part min-size
+```
+
+Example of calculating min size of partition number 2 in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part min-size 4gb.vhd 2
+```
+
 ## Update partition in Rigid Disk Block
 
 Updates a partition in Rigid Disk Block.

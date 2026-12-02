@@ -50,4 +50,20 @@ public class GivenRdbPartResizeCommandParser
         Assert.True(GetOption<bool>(parseResult, "--use-experimental"));
         Assert.True(GetOption<bool>(parseResult, "--dry-run"));
     }
+
+    [Fact]
+    public void When_ParsingMinSize_Then_ArgumentsAreParsed()
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse rdb part min-size command
+        var parseResult = rootCommand.Parse(["rdb", "part", "min-size", "disk.img", "2"]);
+
+        // assert - no errors and arguments are parsed
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal("min-size", parseResult.CommandResult.Command.Name);
+        Assert.Equal("disk.img", GetArgument<string>(parseResult, "Path"));
+        Assert.Equal(2, GetArgument<int>(parseResult, "PartitionNumber"));
+    }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
 using Microsoft.Extensions.Logging;
+using PartitionBlock = Hst.Amiga.RigidDiskBlocks.PartitionBlock;
 
 namespace Hst.Imager.Core.Commands.RdbCommands;
 
@@ -28,6 +30,11 @@ public class RdbPartResizeCommand : CommandBase
     private readonly uint? startCylinder;
     private readonly bool useExperimental;
     private readonly bool dryRun;
+
+    /// <summary>
+    /// Stage of resize started, e.g. checking file system or moving data.
+    /// </summary>
+    public event EventHandler<string> StageChanged;
 
     /// <param name="logger">Logger.</param>
     /// <param name="commandHelper">Command helper.</param>
@@ -147,13 +154,15 @@ public class RdbPartResizeCommand : CommandBase
         }
 
         // dry run checks file system and plans resize, so errors are found before anything is written
-        OnInformationMessage("Checking file system and planning resize");
+        OnStageChanged("Checking file system and planning resize");
 
         var dryRunResult = await RdbPartitionFileSystemHelper.Resize(stream, partitionBlock, partitionNumber,
-            CreateOptions(lowCyl, (uint)highCyl, true), token);
+            CreateOptions(lowCyl, (uint)highCyl, null), token);
         if (dryRunResult.IsFaulted)
         {
-            return new Result(dryRunResult.Error);
+            return new Result(newSize < oldSize
+                ? await AddMinSize(dryRunResult.Error, stream, partitionBlock, token)
+                : dryRunResult.Error);
         }
 
         foreach (var message in dryRunResult.Value.Messages)
@@ -171,7 +180,8 @@ public class RdbPartResizeCommand : CommandBase
 
         // resize can't be cancelled, as stopping between writes leaves file system damaged
         var resizeResult = await RdbPartitionFileSystemHelper.Resize(stream, partitionBlock, partitionNumber,
-            CreateOptions(lowCyl, (uint)highCyl, false), CancellationToken.None);
+            CreateOptions(lowCyl, (uint)highCyl, new RdbPartitionProgress(this, OnStageChanged)),
+            CancellationToken.None);
         if (resizeResult.IsFaulted)
         {
             return new Result(resizeResult.Error);
@@ -190,10 +200,38 @@ public class RdbPartResizeCommand : CommandBase
         return new Result();
     }
 
-    private static PartitionResizeOptions CreateOptions(uint lowCyl, uint highCyl, bool dryRun) => new()
+    private void OnStageChanged(string stage)
     {
-        NewLowCyl = lowCyl,
-        NewHighCyl = highCyl,
-        DryRun = dryRun
-    };
+        OnInformationMessage(stage);
+        StageChanged?.Invoke(this, stage);
+    }
+
+    /// <summary>
+    /// Add min size to error, when partition can't be shrunk to new size. Error isn't changed, if min size can't be
+    /// calculated, e.g. when file system has errors.
+    /// </summary>
+    private async Task<Error> AddMinSize(Error error, Stream stream, PartitionBlock partitionBlock,
+        CancellationToken token)
+    {
+        OnStageChanged("Calculating min size");
+
+        var minSizeResult = await RdbPartitionFileSystemHelper.GetMinSize(stream, partitionBlock, partitionNumber,
+            token);
+        return minSizeResult.IsFaulted
+            ? error
+            : new Error(
+                $"{error.Message}. Min size of partition '{partitionBlock.DriveName}' is '{minSizeResult.Value.MinSize.FormatBytes()}' ({minSizeResult.Value.MinSize} bytes)");
+    }
+
+    /// <summary>
+    /// Create options for resize, which is a dry run without progress.
+    /// </summary>
+    private static PartitionResizeOptions CreateOptions(uint lowCyl, uint highCyl, RdbPartitionProgress progress) =>
+        new()
+        {
+            NewLowCyl = lowCyl,
+            NewHighCyl = highCyl,
+            DryRun = progress == null,
+            Progress = progress
+        };
 }

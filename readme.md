@@ -111,6 +111,7 @@ Hst Imager Console version comes with following additional features:
   - Kill and restore partition in Rigid Disk Block.
   - Move partition in Rigid Disk Block.
   - Resize partition in Rigid Disk Block including its file system.
+  - Calculate min size of partition in Rigid Disk Block.
   - Update partition in Rigid Disk Block.
   - Backup Rigid Disk Block to file.
   - Restore Rigid Disk Block from file.
