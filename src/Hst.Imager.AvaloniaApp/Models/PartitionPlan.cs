@@ -90,6 +90,12 @@ public class PartitionPlan
     public List<PlannedPartitionUpdate> UpdatePartitions { get; set; } = [];
 
     /// <summary>
+    /// Existing rigid disk block partitions to resize including their file system. Partitions are shrunk before and
+    /// expanded after rigid disk block is resized.
+    /// </summary>
+    public List<PlannedPartitionResize> ResizePartitions { get; set; } = [];
+
+    /// <summary>
     /// Path or url to media with pfs3aio file system for PFS\3 and PDS\3 partitions in rigid disk block.
     /// </summary>
     public string? Pfs3FileSystemPath { get; set; }
@@ -122,7 +128,8 @@ public class PartitionPlan
     public List<PlannedFileSystem> AddFileSystems { get; set; } = [];
 
     public bool HasChanges => Initialize || ResizeRdbSize.HasValue || DeletePartitionNumbers.Count > 0 || AddPartitions.Count > 0 ||
-                              FormatPartitions.Count > 0 || UpdatePartitions.Count > 0 || UpdateFileSystems.Count > 0 ||
+                              FormatPartitions.Count > 0 || UpdatePartitions.Count > 0 || ResizePartitions.Count > 0 ||
+                              UpdateFileSystems.Count > 0 ||
                               DeleteFileSystemNumbers.Count > 0 || AddFileSystems.Count > 0;
 }
 
@@ -251,6 +258,24 @@ public class PlannedPartition
     /// Properties of new rigid disk block partitions, e.g. buffers, max transfer and file system block size.
     /// </summary>
     public RdbPartitionProperties RdbProperties { get; set; } = RdbPartitionProperties.Default;
+}
+
+/// <summary>
+/// Resize of existing rigid disk block partition keeping its start.
+/// </summary>
+public class PlannedPartitionResize
+{
+    /// <summary>
+    /// Number of partition before partitions are deleted.
+    /// </summary>
+    public int Number { get; set; }
+
+    /// <summary>
+    /// New size in bytes.
+    /// </summary>
+    public long Size { get; set; }
+
+    public bool IsExpanded { get; set; }
 }
 
 /// <summary>

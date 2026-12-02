@@ -5,8 +5,10 @@ using System.Globalization;
 using System.Linq;
 using Avalonia.Media;
 using Hst.Amiga.RigidDiskBlocks;
+using Hst.Amiga.RigidDiskBlocks.Partitioning;
 using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.RdbCommands;
 using Hst.Imager.Core.FileSystems;
 using ReactiveUI;
 using ReactiveUI.Reactive;
@@ -357,6 +359,19 @@ public class PartitionEntryViewModel : ReactiveObject
     public long? UsedSize { get; init; }
 
     /// <summary>
+    /// Size of existing partition, which can be resized including its file system. Null, if partition can't be resized.
+    /// </summary>
+    public long? ResizableSize { get; init; }
+
+    /// <summary>
+    /// End of existing partition can be changed. Formatting a partition erases its file system, so it isn't resized.
+    /// </summary>
+    public bool CanResize => ResizableSize.HasValue && !_formatRequested;
+
+    public bool IsResized => ResizableSize.HasValue && _size != ResizableSize;
+    public bool IsExpanded => IsResized && _size > ResizableSize;
+
+    /// <summary>
     /// Bios type of existing master boot record partition.
     /// </summary>
     public int? ExistingBiosType { get; init; }
@@ -645,6 +660,7 @@ public class PartitionEntryViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(FileSystemDisplay));
             this.RaisePropertyChanged(nameof(CanEditRdbFileSystemProperties));
             this.RaisePropertyChanged(nameof(ShowClusterSize));
+            this.RaisePropertyChanged(nameof(CanResize));
 
             // file system properties of existing partition can only be changed, when it's formatted
             if (!value && ExistingRdbProperties is { } existing)
@@ -1108,8 +1124,13 @@ public class PartitionSegmentViewModel
             ? MediaOptions.FormatBytes(partition.UsedSize.Value)
             : string.Empty;
         Flags = partition.Bootable ? layout.IsRdb ? "bootable" : "active" : string.Empty;
-        Status = partition.IsNew ? "New" : partition.FormatRequested ? "Format" : string.Empty;
-        StatusIcon = partition.IsNew ? "fa-circle-plus" : partition.FormatRequested ? "fa-broom" : string.Empty;
+        (Status, StatusIcon) = partition switch
+        {
+            { IsNew: true } => ("New", "fa-circle-plus"),
+            { FormatRequested: true } => ("Format", "fa-broom"),
+            { IsResized: true } => (partition.IsExpanded ? "Expand" : "Shrink", "fa-arrows-left-right-to-line"),
+            _ => (string.Empty, string.Empty)
+        };
     }
 
     /// <summary>
@@ -1197,7 +1218,7 @@ public class PartitionSegmentViewModel
 /// <summary>
 /// Editable layout of partitions in a partition table. New partitions are aligned to 1MB for master boot record
 /// and guid partition table and to cylinders for rigid disk block. Existing partitions can be deleted or formatted,
-/// but not moved or resized.
+/// but not moved. End of existing rigid disk block partitions can be changed, if their file system can be resized.
 /// </summary>
 public class PartitionLayout
 {
@@ -1272,7 +1293,7 @@ public class PartitionLayout
     /// Layout has changes to apply.
     /// </summary>
     public bool HasChanges => IsInitialize || IsRdbResized || _deletedPartitions.Count > 0 ||
-                              _partitions.Any(x => x.IsNew || x.FormatRequested || x.HasRdbChanges) ||
+                              _partitions.Any(x => x.IsNew || x.FormatRequested || x.IsResized || x.HasRdbChanges) ||
                               HasFileSystemChanges;
 
     /// <summary>
@@ -1650,7 +1671,10 @@ public class PartitionLayout
                 ExistingDeviceName = partitionBlock?.DriveName ?? string.Empty,
                 ExistingBootable = partitionBlock?.Bootable ?? false,
                 ExistingRdbProperties = partitionBlock == null ? null : GetRdbProperties(partitionBlock),
-                UsedSize = GetUsedSize(part)
+                UsedSize = GetUsedSize(part),
+                ResizableSize = partitionBlock != null && IsResizable(partitionBlock, layout.Alignment)
+                    ? part.EndOffset - part.StartOffset + 1
+                    : null
             };
             entry.SetRange(part.StartOffset, part.EndOffset - part.StartOffset + 1);
             entry.DeviceName = entry.ExistingDeviceName;
@@ -1663,6 +1687,13 @@ public class PartitionLayout
 
         return layout;
     }
+
+    /// <summary>
+    /// Partitions using another geometry than rigid disk block aren't aligned to its cylinders and can't be resized.
+    /// </summary>
+    private static bool IsResizable(PartitionBlock partitionBlock, long cylinderSize) =>
+        RdbPartitionFileSystemHelper.IsSupported(partitionBlock.DosType) &&
+        PartitionGeometry.GetCylinderSize(partitionBlock) == cylinderSize;
 
     private static RdbPartitionProperties GetRdbProperties(PartitionBlock partitionBlock) => new(
         partitionBlock.NumBuffer, partitionBlock.MaxTransfer, partitionBlock.Mask, partitionBlock.BootPriority,
@@ -1979,6 +2010,8 @@ public class PartitionLayout
             return;
 
         partition.PropertyChanged -= OnPartitionPropertyChanged;
+        if (partition.ResizableSize is { } size)
+            partition.SetRange(partition.Start, size);
         if (partition.IsExisting)
             _deletedPartitions.Add(partition);
         OnChanged();
@@ -1999,13 +2032,20 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Resize end of new partition keeping its start.
+    /// Min size partition can be resized to. Size used by file system in existing partitions isn't known and is
+    /// checked, before changes are applied.
+    /// </summary>
+    public long GetMinSize(PartitionEntryViewModel partition) =>
+        Math.Min(MinPartitionSize, partition.ResizableSize ?? MinPartitionSize);
+
+    /// <summary>
+    /// Resize end of new partition or existing partition, which can be resized, keeping its start.
     /// </summary>
     public void ResizeEnd(PartitionEntryViewModel partition, long end)
     {
-        if (!partition.IsNew) return;
-        var (_, upper) = GetBounds(partition);
-        var minEnd = partition.Start + MinPartitionSize;
+        if (!partition.IsNew && !partition.CanResize) return;
+        var upper = GetUpperBound(partition);
+        var minEnd = partition.Start + GetMinSize(partition);
         if (upper < minEnd) return;
         var newEnd = upper - end < Alignment / 2 ? upper : AlignNearest(end);
         newEnd = Math.Clamp(newEnd, minEnd, upper);
@@ -2027,13 +2067,14 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Set size of new partition keeping its start, limited by free space following partition.
+    /// Set size of new partition or existing partition, which can be resized, keeping its start, limited by free space
+    /// following partition.
     /// </summary>
     public void SetSize(PartitionEntryViewModel partition, long size)
     {
-        if (!partition.IsNew) return;
-        var (_, upper) = GetBounds(partition);
-        var newEnd = partition.Start + Math.Max(AlignUp(size), MinPartitionSize);
+        if (!partition.IsNew && !partition.CanResize) return;
+        var upper = GetUpperBound(partition);
+        var newEnd = partition.Start + Math.Max(AlignUp(size), GetMinSize(partition));
         SetRange(partition, partition.Start, Math.Min(newEnd, upper) - partition.Start);
     }
 
@@ -2053,17 +2094,26 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Set free space following new partition changing its size.
+    /// Set free space following new partition or existing partition, which can be resized, changing its size.
     /// </summary>
     public void SetFreeSpaceFollowing(PartitionEntryViewModel partition, long freeSpace)
     {
-        if (!partition.IsNew) return;
-        var (_, upper) = GetBounds(partition);
-        var minEnd = partition.Start + MinPartitionSize;
+        if (!partition.IsNew && !partition.CanResize) return;
+        var upper = GetUpperBound(partition);
+        var minEnd = partition.Start + GetMinSize(partition);
         if (upper < minEnd) return;
         var newEnd = freeSpace <= 0 ? upper : AlignNearest(upper - freeSpace);
         newEnd = Math.Clamp(newEnd, minEnd, upper);
         SetRange(partition, partition.Start, newEnd - partition.Start);
+    }
+
+    /// <summary>
+    /// Get upper bound for end of partition. Existing partitions can only be resized to whole cylinders.
+    /// </summary>
+    private long GetUpperBound(PartitionEntryViewModel partition)
+    {
+        var (_, upper) = GetBounds(partition);
+        return partition.IsExisting ? AlignDown(upper) : upper;
     }
 
     /// <summary>
@@ -2099,6 +2149,13 @@ public class PartitionLayout
         AddPartitions = _partitions.Where(x => x.IsNew || x.RequiresTypeChange).Select(ToPlannedPartition).ToList(),
         FormatPartitions = _partitions.Where(x => x.IsExisting && x.FormatRequested && !x.RequiresTypeChange)
             .Select(ToPlannedPartition).ToList(),
+        ResizePartitions = _partitions.Where(x => x is { IsResized: true, Number: not null })
+            .Select(x => new PlannedPartitionResize
+            {
+                Number = x.Number!.Value,
+                Size = x.Size,
+                IsExpanded = x.IsExpanded
+            }).ToList(),
         UpdatePartitions = _partitions.Select(x => x.GetRdbUpdate()).OfType<PlannedPartitionUpdate>().ToList(),
         UpdateFileSystems = _fileSystems.Where(x => x.IsUpdated).Select(x => new PlannedFileSystemUpdate
         {
@@ -2348,6 +2405,14 @@ public class PartitionLayout
         if (e.PropertyName is nameof(PartitionEntryViewModel.Start) or nameof(PartitionEntryViewModel.Size)
             or nameof(PartitionEntryViewModel.End))
             return;
+
+        // partitions to format keep their size, unless space after a shrunk partition is used by another partition.
+        // partition is then shrunk before it's formatted
+        if (e.PropertyName == nameof(PartitionEntryViewModel.FormatRequested) &&
+            sender is PartitionEntryViewModel { FormatRequested: true, ResizableSize: { } size } partition &&
+            partition.Start + size <= GetBounds(partition).Upper)
+            partition.SetRange(partition.Start, size);
+
         OnChanged();
     }
 

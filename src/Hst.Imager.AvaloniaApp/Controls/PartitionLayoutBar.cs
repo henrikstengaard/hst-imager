@@ -16,7 +16,7 @@ namespace Hst.Imager.AvaloniaApp.Controls;
 /// <summary>
 /// Visual view of partition layout similar to gparted, showing partitions and unallocated space proportional to
 /// their size. Segments are selected by clicking. New partitions are resized by dragging their edges and moved by
-/// dragging them. Hovering unallocated space shows an add icon and clicking it adds a partition. Hovering first third
+/// dragging them. Existing partitions, which can be resized, are resized by dragging their right edge. Hovering unallocated space shows an add icon and clicking it adds a partition. Hovering first third
 /// of unallocated space adds a partition in first third, last third adds a partition in last third and center adds a
 /// partition in all unallocated space. Add icon is disabled, when partition table has max partitions.
 /// Segments of multiple partition tables are shown as one disk, where partition tables in partitions like PiStorm rigid
@@ -26,6 +26,7 @@ namespace Hst.Imager.AvaloniaApp.Controls;
 public class PartitionLayoutBar : Control
 {
     private const double EdgeGrabWidth = 6;
+    private const double ExistingDragThreshold = 4;
     private const double MinSegmentWidth = 3;
     private const double BorderWidth = 3;
 
@@ -477,7 +478,7 @@ public class PartitionLayoutBar : Control
         // edges of new partitions are prioritized, so small partitions can be resized. adjacent partitions share an
         // edge, so edge of partition containing point is used before nearest edge
         var edge = segments
-            .Where(x => x.Partition is { IsNew: true })
+            .Where(x => x.Partition is { IsNew: true } or { CanResize: true })
             .SelectMany(segment =>
             {
                 var rect = GetSegmentRect(segment);
@@ -489,7 +490,8 @@ public class PartitionLayoutBar : Control
                         (Segment: segment, Mode: DragMode.Start, Distance: Math.Abs(point.X - rect.Left)),
                         (Segment: segment, Mode: DragMode.End, Distance: Math.Abs(point.X - rect.Right))
                     }
-                    .Where(x => x.Distance <= grab)
+                    .Where(x => x.Distance <= grab &&
+                                (segment.Partition!.IsNew || (x.Mode == DragMode.End && inside)))
                     .Select(x => (x.Segment, x.Mode, x.Distance, Inside: inside));
             })
             .OrderByDescending(x => x.Inside)
@@ -575,7 +577,9 @@ public class PartitionLayoutBar : Control
             return;
         }
 
-        var delta = ToBytes(position.X - _drag.StartX);
+        // ignore small movements, so clicking edge of an existing partition doesn't resize it
+        var distance = position.X - _drag.StartX;
+        var delta = _drag.Partition.IsExisting && Math.Abs(distance) < ExistingDragThreshold ? 0 : ToBytes(distance);
         switch (_drag.Mode)
         {
             case DragMode.Start:

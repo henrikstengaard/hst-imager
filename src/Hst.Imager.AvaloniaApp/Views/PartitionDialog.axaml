@@ -21,7 +21,7 @@
       <CheckBox Content="Format partition, which erases all data on it"
                 IsChecked="{Binding SelectedPartition.FormatRequested, FallbackValue=False}" />
       <TextBlock Classes="field-help" TextWrapping="Wrap"
-                 Text="Existing partitions can't be moved or resized. Delete the partition to use its space for new partitions." />
+                 Text="{Binding ExistingPartitionHelpText}" />
     </StackPanel>
 
     <controls:ResponsiveColumns MaxColumns="3" MinColumnWidth="220">
@@ -238,14 +238,15 @@
               IsChecked="{Binding SelectedPartition.Bootable, FallbackValue=False}"
               IsEnabled="{Binding SelectedPartition.CanEditActive, FallbackValue=False}" />
 
-    <!-- Size of new partition -->
-    <StackPanel Spacing="4" IsVisible="{Binding IsNewPartitionSelected}">
+    <!-- Size of new partition or existing partition, which can be resized -->
+    <StackPanel Spacing="4" IsVisible="{Binding CanEditSize}">
       <Grid ColumnDefinitions="*,*,*,Auto" RowDefinitions="Auto,Auto">
         <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="5" Margin="0,0,0,4">
           <ia:Icon Value="fa-arrow-left" Classes="field-icon" />
           <TextBlock Classes="field-label" Text="Free space preceding" />
         </StackPanel>
         <TextBox Grid.Row="1" Grid.Column="0" Classes="commit-on-enter"
+                 IsEnabled="{Binding IsNewPartitionSelected}"
                  Text="{Binding EditorFreeSpacePreceding, UpdateSourceTrigger=LostFocus}" />
 
         <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="8,0,0,4">

@@ -8,6 +8,7 @@ using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.GptCommands;
+using Hst.Imager.Core.Commands.RdbCommands;
 using Hst.Imager.Core.Commands.RecoveryCommands;
 using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Helpers;
@@ -216,8 +217,12 @@ public class ImagingService : IImagingService
             : [];
         var cloneFileSystems = plan.AddFileSystems.Where(x => x.CloneNumber.HasValue).ToList();
 
+        var shrinkPartitions = plan.ResizePartitions.Where(x => !x.IsExpanded).ToList();
+        var expandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
+
         var steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
+                    shrinkPartitions.Count * 2 + expandPartitions.Count +
                     plan.UpdateFileSystems.Count +
                     plan.DeleteFileSystemNumbers.Count + plan.AddFileSystems.Count * 2 + rdbDosTypes.Count +
                     cloneFileSystems.Count +
@@ -239,7 +244,18 @@ public class ImagingService : IImagingService
             ReportStep();
         }
 
+        // partition numbers after deleting partitions, which decrease numbers of partitions after them
+        int GetNumberAfterDelete(int number) => number - plan.DeletePartitionNumbers.Count(x => x < number);
+
+        Task ResizePartition(int partitionNumber, long size, bool dryRun) =>
+            Run(new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
+                physicalDrives, path, partitionNumber, new Size(size, Unit.Bytes), null, plan.UseExperimental, dryRun));
+
         ReportStep();
+
+        // check all partitions can be shrunk before anything is changed, as files might not fit in new size
+        foreach (var resize in shrinkPartitions)
+            await ResizePartition(resize.Number, resize.Size, true);
 
         // initialize partition table
         if (plan.Initialize)
@@ -284,6 +300,10 @@ public class ImagingService : IImagingService
             });
         }
 
+        // shrink partitions before resizing rigid disk block, which frees space at end of it for shrinking it
+        foreach (var resize in shrinkPartitions)
+            await ResizePartition(GetNumberAfterDelete(resize.Number), resize.Size, false);
+
         // resize rigid disk block after deleting partitions, which frees space at end of rigid disk block for
         // shrinking it, and before adding partitions, which can use space of expanded rigid disk block
         if (plan.ResizeRdbSize.HasValue)
@@ -292,11 +312,14 @@ public class ImagingService : IImagingService
                 physicalDrives, path, new Size(plan.ResizeRdbSize.Value, Unit.Bytes)));
         }
 
-        // update existing rigid disk block partitions using partition numbers after deleting partitions, which
-        // decrease numbers of partitions after them. updated before formatting to format with new block size
+        // expand partitions, which can use space of deleted partitions and expanded rigid disk block
+        foreach (var resize in expandPartitions)
+            await ResizePartition(GetNumberAfterDelete(resize.Number), resize.Size, false);
+
+        // update existing rigid disk block partitions before formatting to format with new block size
         foreach (var update in plan.UpdatePartitions.OrderBy(x => x.Number))
         {
-            var partitionNumber = update.Number - plan.DeletePartitionNumbers.Count(x => x < update.Number);
+            var partitionNumber = GetNumberAfterDelete(update.Number);
             await Run(new RdbPartUpdateCommand(_loggerFactory.CreateLogger<RdbPartUpdateCommand>(), commandHelper,
                 physicalDrives, path, partitionNumber, update.DeviceName ?? string.Empty, string.Empty,
                 (int?)update.Reserved, (int?)update.PreAlloc, (int?)update.Buffers, update.MaxTransfer, update.Mask,
