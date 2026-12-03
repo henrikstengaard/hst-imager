@@ -16,8 +16,10 @@ namespace Hst.Imager.AvaloniaApp.Controls;
 /// <summary>
 /// Visual view of partition layout similar to gparted, showing partitions and unallocated space proportional to
 /// their size. Segments are selected by clicking. New partitions are resized by dragging their edges and moved by
-/// dragging them. Hovering unallocated space shows an add icon and clicking it adds a partition. Hovering first third
-/// of unallocated space adds a partition in first third, last third adds a partition in last third and center adds a
+/// dragging them. Existing partitions, which can be resized, are resized by dragging their right edge. Edges, which can
+/// be dragged, have a handle, which is highlighted when hovered.
+/// Hovering unallocated space shows an add icon and clicking it adds a partition. Hovering first third of unallocated
+/// space adds a partition in first third, last third adds a partition in last third and center adds a
 /// partition in all unallocated space. Add icon is disabled, when partition table has max partitions.
 /// Segments of multiple partition tables are shown as one disk, where partition tables in partitions like PiStorm rigid
 /// disk blocks are shown nested in the partition containing them. A band above segments shows the area of each
@@ -26,6 +28,12 @@ namespace Hst.Imager.AvaloniaApp.Controls;
 public class PartitionLayoutBar : Control
 {
     private const double EdgeGrabWidth = 6;
+
+    // width of handle inside edge of partitions, which can be dragged including border
+    private const double HandleWidth = 12;
+    private const double GripWidth = 4;
+    private const double GripHeight = 22;
+    private const double ExistingDragThreshold = 4;
     private const double MinSegmentWidth = 3;
     private const double BorderWidth = 3;
 
@@ -58,6 +66,9 @@ public class PartitionLayoutBar : Control
     // start offset of hovered unallocated space, as segments are rebuilt when layout changes
     private long? _hoverStart;
     private AddPartitionPlacement _hoverPlacement = AddPartitionPlacement.All;
+
+    // hovered or dragged edge of partition
+    private (PartitionEntryViewModel Partition, DragMode Mode)? _hoverEdge;
 
     static PartitionLayoutBar()
     {
@@ -198,6 +209,21 @@ public class PartitionLayoutBar : Control
         return new Rect(x0, y, x1 - x0, height);
     }
 
+    /// <summary>
+    /// Both edges of new partitions and right edge of existing partitions, which can be resized, can be dragged.
+    /// </summary>
+    private static bool CanDragEdge(PartitionSegmentViewModel segment, DragMode mode) => segment.Partition switch
+    {
+        { IsNew: true } => mode is DragMode.Start or DragMode.End,
+        { CanResize: true } => mode == DragMode.End,
+        _ => false
+    };
+
+    /// <summary>
+    /// Get width of handle inside edge, which leaves space to select or move small partitions.
+    /// </summary>
+    private static double GetHandleWidth(Rect rect) => Math.Min(HandleWidth, rect.Width / 3);
+
     // ─── Rendering ────────────────────────────────────────────────────────────
 
     public override void Render(DrawingContext context)
@@ -253,10 +279,19 @@ public class PartitionLayoutBar : Control
                 }
             }
 
+            // text is centered between handles
+            var handleWidth = Math.Max(0, GetHandleWidth(rect) - BorderWidth);
+            var content = inner.Deflate(new Thickness(
+                CanDragEdge(segment, DragMode.Start) ? handleWidth : 0, 0,
+                CanDragEdge(segment, DragMode.End) ? handleWidth : 0, 0));
+
             if (segment.IsContainer)
                 DrawContainerHeader(context, segment, inner);
             else
-                DrawSegmentText(context, segment, inner, textBrush);
+                DrawSegmentText(context, segment, content, textBrush);
+
+            foreach (var mode in new[] { DragMode.Start, DragMode.End }.Where(x => CanDragEdge(segment, x)))
+                DrawHandle(context, segment, mode, inner, handleWidth, colorBrush, selectedBrush);
         }
 
         // hovered unallocated space shows add icon
@@ -278,6 +313,38 @@ public class PartitionLayoutBar : Control
         }
 
         context.DrawRectangle(new Pen(dividerBrush, 1), bounds.Deflate(0.5));
+    }
+
+    /// <summary>
+    /// Draw handle at edge of partition, which can be dragged to resize it. Handle is a grip on a dashed line, which new
+    /// partitions have as part of their border. Handle is left out, if partition is too small to show it.
+    /// </summary>
+    private void DrawHandle(DrawingContext context, PartitionSegmentViewModel segment, DragMode mode, Rect inner,
+        double width, IBrush brush, IBrush hoverBrush)
+    {
+        if (width < GripWidth)
+            return;
+
+        var isHovered = _hoverEdge is { } edge && edge.Partition == segment.Partition && edge.Mode == mode;
+        var handle = new Rect(mode == DragMode.Start ? inner.X : inner.Right - width, inner.Y, width, inner.Height);
+
+        // grip is centered on dashed border of new partitions
+        var x = mode == DragMode.Start ? inner.X + 3 : inner.Right - 3;
+        if (isHovered)
+        {
+            context.FillRectangle(hoverBrush, handle);
+            x = handle.Center.X;
+        }
+        else if (!segment.Partition!.IsNew)
+        {
+            context.DrawLine(new Pen(brush, 1, new DashStyle([4, 3], 0)), new Point(x, inner.Y + 3),
+                new Point(x, inner.Bottom - 3));
+        }
+
+        var gripHeight = Math.Min(GripHeight, inner.Height);
+        context.DrawRectangle(isHovered ? Brushes.White : brush, null,
+            new RoundedRect(new Rect(x - GripWidth / 2, inner.Center.Y - gripHeight / 2, GripWidth, gripHeight),
+                GripWidth / 2));
     }
 
     private void DrawSegmentText(DrawingContext context, PartitionSegmentViewModel segment, Rect rect,
@@ -477,19 +544,20 @@ public class PartitionLayoutBar : Control
         // edges of new partitions are prioritized, so small partitions can be resized. adjacent partitions share an
         // edge, so edge of partition containing point is used before nearest edge
         var edge = segments
-            .Where(x => x.Partition is { IsNew: true })
+            .Where(x => CanDragEdge(x, DragMode.End))
             .SelectMany(segment =>
             {
                 var rect = GetSegmentRect(segment);
-                var grab = Math.Min(EdgeGrabWidth, rect.Width / 3);
                 var inside = point.X >= rect.Left && point.X <= rect.Right && point.Y >= rect.Top &&
                              point.Y <= rect.Bottom;
+                var grab = inside ? GetHandleWidth(rect) : Math.Min(EdgeGrabWidth, rect.Width / 3);
                 return new[]
                     {
                         (Segment: segment, Mode: DragMode.Start, Distance: Math.Abs(point.X - rect.Left)),
                         (Segment: segment, Mode: DragMode.End, Distance: Math.Abs(point.X - rect.Right))
                     }
-                    .Where(x => x.Distance <= grab)
+                    .Where(x => x.Distance <= grab && CanDragEdge(segment, x.Mode) &&
+                                (segment.Partition!.IsNew || inside))
                     .Select(x => (x.Segment, x.Mode, x.Distance, Inside: inside));
             })
             .OrderByDescending(x => x.Inside)
@@ -565,17 +633,24 @@ public class PartitionLayoutBar : Control
             var showsAdd = mode == null && ShowsAdd(segment);
             var placement = showsAdd ? GetPlacement(segment!, position.X) : AddPartitionPlacement.All;
             SetHover(showsAdd ? segment!.DiskStart : null, placement);
+            SetHoverEdge(mode is DragMode.Start or DragMode.End ? (segment!.Partition!, mode.Value) : null);
             Cursor = mode switch
             {
                 DragMode.Start or DragMode.End => new Cursor(StandardCursorType.SizeWestEast),
                 DragMode.Move => new Cursor(StandardCursorType.SizeAll),
                 _ => showsAdd && segment!.Layout.CanAddPartition ? new Cursor(StandardCursorType.Hand) : Cursor.Default
             };
-            ToolTip.SetTip(this, showsAdd ? GetAddTooltip(segment!, placement) : null);
+            ToolTip.SetTip(this, showsAdd
+                ? GetAddTooltip(segment!, placement)
+                : _hoverEdge != null
+                    ? "Drag to resize partition"
+                    : null);
             return;
         }
 
-        var delta = ToBytes(position.X - _drag.StartX);
+        // ignore small movements, so clicking edge of an existing partition doesn't resize it
+        var distance = position.X - _drag.StartX;
+        var delta = _drag.Partition.IsExisting && Math.Abs(distance) < ExistingDragThreshold ? 0 : ToBytes(distance);
         switch (_drag.Mode)
         {
             case DragMode.Start:
@@ -600,6 +675,10 @@ public class PartitionLayoutBar : Control
 
         _drag = null;
         e.Pointer.Capture(null);
+
+        // pointer can be released outside bar or away from edge, when size is limited
+        var (segment, mode) = HitTest(e.GetPosition(this));
+        SetHoverEdge(mode is DragMode.Start or DragMode.End ? (segment!.Partition!, mode.Value) : null);
         e.Handled = true;
     }
 
@@ -607,6 +686,18 @@ public class PartitionLayoutBar : Control
     {
         base.OnPointerExited(e);
         SetHover(null, AddPartitionPlacement.All);
+
+        // handle stays highlighted, when pointer is outside bar while dragging it
+        if (_drag == null)
+            SetHoverEdge(null);
+    }
+
+    private void SetHoverEdge((PartitionEntryViewModel Partition, DragMode Mode)? edge)
+    {
+        if (_hoverEdge == edge)
+            return;
+        _hoverEdge = edge;
+        InvalidateVisual();
     }
 
     private void SetHover(long? start, AddPartitionPlacement placement)
@@ -622,5 +713,7 @@ public class PartitionLayoutBar : Control
     {
         base.OnPointerCaptureLost(e);
         _drag = null;
+        if (!IsPointerOver)
+            SetHoverEdge(null);
     }
 }

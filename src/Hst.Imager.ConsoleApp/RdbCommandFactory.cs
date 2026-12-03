@@ -364,6 +364,8 @@
             rdbPartCommand.Add(CreateRdbPartImport());
             rdbPartCommand.Add(CreateRdbPartKill());
             rdbPartCommand.Add(CreateRdbPartMove());
+            rdbPartCommand.Add(CreateRdbPartResize());
+            rdbPartCommand.Add(CreateRdbPartMinSize());
             rdbPartCommand.Add(CreateRdbPartFormat());
 
             return rdbPartCommand;
@@ -833,6 +835,86 @@
             command.Add(pathArgument);
             command.Add(partitionNumber);
             command.Add(startCylinder);
+
+            return command;
+        }
+
+        private static Command CreateRdbPartResize()
+        {
+            var pathArgument = new Argument<string>("Path")
+            {
+                Description = "Path to physical drive or image file."
+            };
+
+            var partitionNumberArgument = new Argument<int>("PartitionNumber")
+            {
+                Description = "Partition number to resize."
+            };
+
+            var sizeArgument = new Argument<string>("Size")
+            {
+                Description =
+                    "New size of the partition. Use * for all space up to next partition or end of Rigid Disk Block."
+            };
+
+            var startCylinderOption = new Option<uint?>("--start-cylinder")
+            {
+                Description = "New start cylinder of partition, which moves all data in partition."
+            };
+
+            var useExperimentalOption = new Option<bool>("--use-experimental")
+            {
+                Description = "Use experimental partition sizes."
+            };
+
+            var dryRunOption = new Option<bool>("--dry-run")
+            {
+                Description = "Check if partition can be resized without changing it."
+            };
+
+            var command = new Command("resize", "Resize partition and file system in it.");
+            command.SetAction((ParseResult ctx) =>
+            {
+                var path = ctx.GetValue(pathArgument);
+                var partitionNumber = ctx.GetValue(partitionNumberArgument);
+                var size = ctx.GetValue(sizeArgument);
+                var startCylinder = ctx.GetValue(startCylinderOption);
+                var useExperimental = ctx.GetValue(useExperimentalOption);
+                var dryRun = ctx.GetValue(dryRunOption);
+                return CommandHandler.RdbPartResize(path, partitionNumber, size, startCylinder, useExperimental,
+                    dryRun);
+            });
+            command.Add(pathArgument);
+            command.Add(partitionNumberArgument);
+            command.Add(sizeArgument);
+            command.Add(startCylinderOption);
+            command.Add(useExperimentalOption);
+            command.Add(dryRunOption);
+
+            return command;
+        }
+
+        private static Command CreateRdbPartMinSize()
+        {
+            var pathArgument = new Argument<string>("Path")
+            {
+                Description = "Path to physical drive or image file."
+            };
+
+            var partitionNumberArgument = new Argument<int>("PartitionNumber")
+            {
+                Description = "Partition number to calculate min size for."
+            };
+
+            var command = new Command("min-size", "Calculate min size partition can be resized to.");
+            command.SetAction((ParseResult ctx) =>
+            {
+                var path = ctx.GetValue(pathArgument);
+                var partitionNumber = ctx.GetValue(partitionNumberArgument);
+                return CommandHandler.RdbPartMinSize(path, partitionNumber);
+            });
+            command.Add(pathArgument);
+            command.Add(partitionNumberArgument);
 
             return command;
         }

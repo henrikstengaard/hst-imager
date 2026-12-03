@@ -503,6 +503,75 @@ Example of restoring partition number 1 with PFS3 boot bytes hex values 50465301
 hst.imager rdb part kill 4gb.vhd 1 50465301
 ```
 
+## Move partition in Rigid Disk Block
+
+Moves a partition in Rigid Disk Block to a new start cylinder keeping its size.
+
+**Backup important data before moving a partition. If moving is interrupted, e.g. by a power loss, data in the partition can be lost.**
+
+Partitions formatted with DOS0-DOS7 (OFS/FFS), PFS3/PDS3 (PFS3) and SFS0 (Smart File System) are checked for errors before they are moved. Use recovery command to repair file systems with errors. Other partitions are moved by only copying their data.
+
+Example of displaying usage for moving a partition in Rigid Disk Block:
+```
+hst.imager rdb part move
+```
+
+Example of moving partition number 2 to start at cylinder 500 in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part move 4gb.vhd 2 500
+```
+
+## Resize partition in Rigid Disk Block
+
+Expands or shrinks a partition in Rigid Disk Block including its file system. Files are kept and moved, if they are in the area cut off when shrinking.
+
+**Backup important data before resizing a partition. If resizing is interrupted, e.g. by a power loss, data in the partition can be lost.**
+
+Partitions must be formatted with DOS0-DOS7 (OFS/FFS), PFS3/PDS3 (PFS3) or SFS0 (Smart File System). The file system is checked for errors before it's resized. Use recovery command to repair file systems with errors. Shrinking a PFS3 partition can remove deleted files, which could otherwise be undeleted.
+
+Size is rounded up to whole cylinders and must fit in free space up to next partition or end of Rigid Disk Block. Size `*` uses all of it. Use `rdb resize` command first, if the Rigid Disk Block is smaller than the disk.
+
+Example of displaying usage for resizing a partition in Rigid Disk Block:
+```
+hst.imager rdb part resize
+```
+
+Example of checking, if partition number 2 can be resized to 500MB without changing it in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part resize 4gb.vhd 2 500mb --dry-run
+```
+
+Example of resizing partition number 2 to 500MB in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part resize 4gb.vhd 2 500mb
+```
+
+Example of expanding partition number 2 to use all free space after it in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part resize 4gb.vhd 2 *
+```
+
+Example of resizing partition number 2 to 1GB and moving it to start at cylinder 500 in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part resize 4gb.vhd 2 1gb --start-cylinder 500
+```
+
+## Calculate min size of partition in Rigid Disk Block
+
+Calculates the min size a partition in Rigid Disk Block can be resized to without changing it. It supports the same file systems as resizing a partition and checks the file system, which can take a while for large partitions.
+
+The min size depends on the files in the partition. PFS3 partitions have a reserved area, which can't be shrunk, so the min size can be much larger than the files in it. A partition resized to its min size has little or no free space left.
+
+Example of displaying usage for calculating min size of a partition in Rigid Disk Block:
+```
+hst.imager rdb part min-size
+```
+
+Example of calculating min size of partition number 2 in Rigid Disk Block on a 4GB vhd image file:
+```
+hst.imager rdb part min-size 4gb.vhd 2
+```
+
 ## Update partition in Rigid Disk Block
 
 Updates a partition in Rigid Disk Block.

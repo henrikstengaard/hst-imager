@@ -738,6 +738,22 @@ namespace Hst.Imager.ConsoleApp
             await Execute(command);
         }
 
+        public static async Task RdbPartResize(string path, int partitionNumber, string size, uint? startCylinder,
+            bool useExperimental, bool dryRun)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new RdbPartResizeCommand(GetLogger<RdbPartResizeCommand>(), commandHelper,
+                await GetPhysicalDrives(), path, partitionNumber, ParseSize(size), startCylinder, useExperimental,
+                dryRun));
+        }
+
+        public static async Task RdbPartMinSize(string path, int partitionNumber)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new RdbPartMinSizeCommand(GetLogger<RdbPartMinSizeCommand>(), commandHelper,
+                await GetPhysicalDrives(), path, partitionNumber));
+        }
+
         public static async Task BlockRead(string path, string outputPath, int blockSize, bool used, long? start, long? end)
         {
             using var commandHelper = GetCommandHelper();

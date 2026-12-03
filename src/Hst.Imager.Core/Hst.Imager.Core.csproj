@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <ItemGroup>
-      <PackageReference Include="Hst.Amiga" Version="1.0.291" />
+      <PackageReference Include="Hst.Amiga" Version="1.0.297" />
       <PackageReference Include="hst.compression" Version="1.0.104" />
       <PackageReference Include="Hst.Core" Version="1.0.104" />
       <PackageReference Include="LTRData.DiscUtils.Containers" Version="1.0.89" />

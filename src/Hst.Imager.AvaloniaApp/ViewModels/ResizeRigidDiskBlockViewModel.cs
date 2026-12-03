@@ -84,7 +84,7 @@ public class ResizeRigidDiskBlockViewModel : ViewModelBase
     }
 
     public string SizeHelpText =>
-        $"Min size {MediaOptions.FormatBytes(MinSize)}, which is end of last partition in Rigid Disk Block. Max size {MediaOptions.FormatBytes(MaxSize)}, which is {(_sizeLimitName == null ? $"end of {DiskName}" : $"start of {_sizeLimitName}")}. Size is aligned to cylinders of {MediaOptions.FormatBytes(_cylinderSize)}.";
+        $"Min size {MediaOptions.FormatBytes(MinSize)}, which is end of last partition in Rigid Disk Block. Shrink or delete last partition first to use a smaller size. Max size {MediaOptions.FormatBytes(MaxSize)}, which is {(_sizeLimitName == null ? $"end of {DiskName}" : $"start of {_sizeLimitName}")}. Size is aligned to cylinders of {MediaOptions.FormatBytes(_cylinderSize)}.";
 
     public string SizeInfoText =>
         $"Rigid Disk Block is {MediaOptions.FormatBytes(OriginalSize)} and {DiskName} is {MediaOptions.FormatBytes(DiskSize)}.";
@@ -122,7 +122,7 @@ public class ResizeRigidDiskBlockViewModel : ViewModelBase
                     : $"Expanding Rigid Disk Block to {MediaOptions.FormatBytes(Size)} requires free space after Rigid Disk Block, but there's only free space up to {MediaOptions.FormatBytes(MaxSize)}, where {_sizeLimitName} starts. Reduce size or delete Master Boot Record partitions after Rigid Disk Block first.";
 
             if (Size < MinSize)
-                return $"Shrinking Rigid Disk Block to {MediaOptions.FormatBytes(Size)} requires free space at end of Rigid Disk Block, but its partitions use space up to {MediaOptions.FormatBytes(MinSize)}. Increase size or delete Rigid Disk Block partitions at end of Rigid Disk Block first.";
+                return $"Shrinking Rigid Disk Block to {MediaOptions.FormatBytes(Size)} requires free space at end of Rigid Disk Block, but its partitions use space up to {MediaOptions.FormatBytes(MinSize)}. Increase size or shrink or delete Rigid Disk Block partitions at end of Rigid Disk Block first.";
 
             return string.Empty;
         }

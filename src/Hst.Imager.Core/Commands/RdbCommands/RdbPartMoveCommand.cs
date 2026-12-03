@@ -7,11 +7,10 @@ using System.Threading;
 using System.Linq;
 using System;
 using Hst.Imager.Core.Extensions;
-using System.Drawing.Drawing2D;
-using DiscUtils.OpticalDiscSharing;
-using DiscUtils.Streams;
+using System.IO;
 using Hst.Imager.Core.Models;
 using Hst.Amiga.RigidDiskBlocks;
+using Hst.Amiga.RigidDiskBlocks.Partitioning;
 
 namespace Hst.Imager.Core.Commands.RdbCommands
 {
@@ -44,7 +43,7 @@ namespace Hst.Imager.Core.Commands.RdbCommands
 
         public override async Task<Result> Execute(CancellationToken token)
         {
-            OnInformationMessage($"Resizing Rigid Disk Block at '{path}'");
+            OnInformationMessage($"Moving partition in Rigid Disk Block at '{path}'");
 
             OnDebugMessage($"Opening '{path}' as writable");
 
@@ -57,11 +56,8 @@ namespace Hst.Imager.Core.Commands.RdbCommands
             using var media = MediaHelper.GetMediaWithPiStormRdbSupport(commandHelper, writableMediaResult.Value, path);
             var stream = MediaHelper.GetStreamFromMedia(media);
 
-            //var disk = media is DiskMedia diskMedia ? diskMedia.Disk : new DiscUtils.Raw.Disk(media.Stream, Ownership.None);
-
             OnDebugMessage("Reading Rigid Disk Block");
 
-            //var diskInfo = await commandHelper.ReadDiskInfo(media);
             var rigidDiskBlock = await MediaHelper.ReadRigidDiskBlockFromMedia(media);
 
             if (rigidDiskBlock == null)
@@ -119,11 +115,54 @@ namespace Hst.Imager.Core.Commands.RdbCommands
                     $"Rigid Disk Block does not have unallocated disk space from start cylinder '{startCylinder}' to end cylinder '{endCylinder}'"));
             }
 
-            var cylinderSize = rigidDiskBlock.Sectors * rigidDiskBlock.Heads * rigidDiskBlock.BlockSize;
+            // file systems can store their position, which is updated when file system is moved. partitions, which are
+            // not formatted or have other file systems, are moved by only copying data
+            return await RdbPartitionFileSystemHelper.HasFileSystem(stream, partitionBlock)
+                ? await MoveFileSystem(stream, partitionBlock, token)
+                : await MoveData(media, stream, rigidDiskBlock, partitionBlock, endCylinder, token);
+        }
 
-            var srcOffset = partitionBlock.LowCyl * cylinderSize;
-            var destOffset = startCylinder * cylinderSize;
-            var copySize = partitionBlock.PartitionSize;
+        private async Task<Result> MoveFileSystem(Stream stream, PartitionBlock partitionBlock,
+            CancellationToken token)
+        {
+            // dry run checks file system, so errors are found before anything is written
+            OnInformationMessage("Checking file system");
+
+            var dryRunResult = await RdbPartitionFileSystemHelper.Move(stream, partitionBlock, partitionNumber,
+                new PartitionMoveOptions { NewLowCyl = startCylinder, DryRun = true }, token);
+            if (dryRunResult.IsFaulted)
+            {
+                return new Result(dryRunResult.Error);
+            }
+
+            token.ThrowIfCancellationRequested();
+
+            // move can't be cancelled, as stopping between writes can leave file system damaged
+            var moveResult = await RdbPartitionFileSystemHelper.Move(stream, partitionBlock, partitionNumber,
+                new PartitionMoveOptions
+                {
+                    NewLowCyl = startCylinder,
+                    Progress = new RdbPartitionProgress(this, OnInformationMessage)
+                }, CancellationToken.None);
+            if (moveResult.IsFaulted)
+            {
+                return new Result(moveResult.Error);
+            }
+
+            await stream.FlushAsync(CancellationToken.None);
+
+            var size = PartitionGeometry.GetSize(partitionBlock);
+            OnInformationMessage($"Moved '{size.FormatBytes()}' ({size} bytes)");
+
+            return new Result();
+        }
+
+        private async Task<Result> MoveData(Media media, Stream stream, RigidDiskBlock rigidDiskBlock,
+            PartitionBlock partitionBlock, uint endCylinder, CancellationToken token)
+        {
+            var srcOffset = PartitionGeometry.GetStartOffset(partitionBlock);
+            var destOffset = startCylinder * PartitionGeometry.GetCylinderSize(partitionBlock);
+            var copySize = PartitionGeometry.GetSize(partitionBlock);
 
             using var streamCopier = new StreamCopier();
             streamCopier.DataProcessed += (_, e) =>
@@ -152,10 +191,10 @@ namespace Hst.Imager.Core.Commands.RdbCommands
             OnInformationMessage(
                 $"Moved '{statusBytesProcessed.FormatBytes()}' ({statusBytesProcessed} bytes) in {statusTimeElapsed.FormatElapsed()}");
 
-            OnDebugMessage("Reading Rigid Disk Block");
+            OnDebugMessage("Writing Rigid Disk Block");
 
-            partitionBlock.LowCyl = (uint)startCylinder;
-            partitionBlock.HighCyl = (uint)endCylinder;
+            partitionBlock.LowCyl = startCylinder;
+            partitionBlock.HighCyl = endCylinder;
 
             await MediaHelper.WriteRigidDiskBlockToMedia(media, rigidDiskBlock);
 

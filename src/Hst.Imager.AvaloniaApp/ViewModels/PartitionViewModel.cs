@@ -58,6 +58,13 @@ public class PartitionViewModel : ViewModelBase
     private string _fastFileSystemPath = string.Empty;
     private bool _useExperimental;
 
+    // calculation of min size for one partition at a time, which runs in background
+    private PartitionEntryViewModel? _editedPartition;
+    private PartitionEntryViewModel? _minSizePartition;
+    private CancellationTokenSource? _minSizeCancellation;
+    private Task _minSizeTask = Task.CompletedTask;
+    private bool _isApplying;
+
     private ObservableCollection<string> _pendingOperations = [];
     private ObservableCollection<string> _validationErrors = [];
 
@@ -112,6 +119,15 @@ public class PartitionViewModel : ViewModelBase
             this.WhenAnyValue(x => x.CanImportFileSystem));
         RemoveImportedFileSystemCommand = ReactiveCommand.Create(RemoveImportedFileSystem,
             this.WhenAnyValue(x => x.IsImportedFileSystemSelected));
+        UseMinSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetSize(partition, 0)),
+            this.WhenAnyValue(x => x.CanUseMinSize));
+        UseMaxSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetMaxSize(partition, _useExperimental)),
+            this.WhenAnyValue(x => x.CanEditSize));
+        UseOriginalSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetSize(partition, partition.ResizableSize!.Value)),
+            this.WhenAnyValue(x => x.CanUseOriginalSize));
         ResetCommand = ReactiveCommand.CreateFromTask(ResetAsync, this.WhenAnyValue(x => x.HasMedia));
         ApplyCommand = ReactiveCommand.CreateFromTask(ApplyAsync,
             this.WhenAnyValue(x => x.CanApply, x => x.Progress.IsRunning, (canApply, running) => canApply && !running));
@@ -268,6 +284,21 @@ public class PartitionViewModel : ViewModelBase
     public bool IsPartitionSelected => _selectedPartition != null;
     public bool IsNewPartitionSelected => _selectedPartition is { IsNew: true };
     public bool IsExistingPartitionSelected => _selectedPartition is { IsNew: false };
+
+    /// <summary>
+    /// Size of selected partition can be edited, which is new partitions and existing rigid disk block partitions with
+    /// a file system, which can be resized.
+    /// </summary>
+    public bool CanEditSize => _selectedPartition is { IsNew: true } or { CanResize: true };
+
+    public string ExistingPartitionHelpText => _selectedPartition switch
+    {
+        { CanResize: true } =>
+            "Partition and its file system can be resized, but not moved. Backup important data before resizing. Deleted files, which can be undeleted, might be lost when shrinking.",
+        { ResizableSize: not null } => "Partition can't be resized, when it's formatted.",
+        _ => "Partition can't be moved or resized. Delete the partition to use its space for new partitions."
+    };
+
     public bool IsUnallocatedSelected => _selectedSegment is { IsUnallocated: true } && _layout is { HasPartitionTable: true };
     public bool IsRdb => _layout is { IsRdb: true };
     public bool IsMbr => _layout is { TableType: PartitionTableType.MasterBootRecord };
@@ -286,7 +317,7 @@ public class PartitionViewModel : ViewModelBase
     public string ResizeRdbHint => _layout switch
     {
         { CanResizeRdb: true } =>
-            $"Resize selected {_layout.TableTypeName}{FormatContainer(_layout)} to use free space after it or free space at end of it",
+            $"Resize selected {_layout.TableTypeName}{FormatContainer(_layout)} to use free space after it or free space at end of it. Edit a partition to resize it",
         { IsRdb: true } => "Rigid Disk Block being initialized is resized by initializing it again",
         _ => "Select a Rigid Disk Block partition or unallocated space to resize Rigid Disk Block"
     };
@@ -436,7 +467,7 @@ public class PartitionViewModel : ViewModelBase
     public string EditorSize
     {
         get => _selectedPartition == null ? string.Empty : FormatUnitValue(_selectedPartition.Size);
-        set => EditSize(value, (layout, partition, bytes) => layout.SetSize(partition, bytes));
+        set => EditSize(value, EditorSize, (layout, partition, bytes) => layout.SetSize(partition, bytes));
     }
 
     public string EditorFreeSpacePreceding
@@ -447,7 +478,7 @@ public class PartitionViewModel : ViewModelBase
             var (lower, _) = _layout.GetBounds(_selectedPartition);
             return FormatUnitValue(Math.Max(0, _selectedPartition.Start - lower));
         }
-        set => EditSize(value, (layout, partition, bytes) => layout.SetFreeSpacePreceding(partition, bytes));
+        set => EditSize(value, EditorFreeSpacePreceding, (layout, partition, bytes) => layout.SetFreeSpacePreceding(partition, bytes));
     }
 
     public string EditorFreeSpaceFollowing
@@ -458,7 +489,7 @@ public class PartitionViewModel : ViewModelBase
             var (_, upper) = _layout.GetBounds(_selectedPartition);
             return FormatUnitValue(Math.Max(0, upper - _selectedPartition.End));
         }
-        set => EditSize(value, (layout, partition, bytes) => layout.SetFreeSpaceFollowing(partition, bytes));
+        set => EditSize(value, EditorFreeSpaceFollowing, (layout, partition, bytes) => layout.SetFreeSpaceFollowing(partition, bytes));
     }
 
     public string EditorMaxSizeText
@@ -466,12 +497,37 @@ public class PartitionViewModel : ViewModelBase
         get
         {
             if (_selectedPartition == null || _layout == null) return string.Empty;
-            var (lower, upper) = _layout.GetBounds(_selectedPartition);
-            var maxSize = Math.Min(upper - _layout.AlignUp(lower),
-                _layout.GetMaxPartitionSize(_selectedPartition.FileSystem, _useExperimental));
-            return $"Min size {MediaOptions.FormatBytes(_layout.MinPartitionSize)}, max size {MediaOptions.FormatBytes(maxSize)}.";
+            var maxSize = MediaOptions.FormatBytes(_layout.GetMaxSize(_selectedPartition, _useExperimental));
+            return _selectedPartition.ResizableSize.HasValue
+                ? $"{FormatMinSize(_selectedPartition)} Max size {maxSize}."
+                : $"Min size {MediaOptions.FormatBytes(_layout.MinPartitionSize)}, max size {maxSize}.";
         }
     }
+
+    /// <summary>
+    /// Min size can be used for new partitions and existing partitions, when their min size is calculated.
+    /// </summary>
+    public bool CanUseMinSize => _selectedPartition is { IsNew: true } or { CanResize: true, MinSize: not null };
+
+    public string UseMinSizeHint => _selectedPartition switch
+    {
+        { CanResize: true, MinSizeError: not null } => "Min size can't be calculated",
+        { CanResize: true, MinSize: null } => "Min size is being calculated",
+        { CanResize: true } => "Use min size, which leaves little or no free space in partition",
+        _ => "Use min size"
+    };
+
+    public bool CanUseOriginalSize =>
+        _layout != null && _selectedPartition != null && _layout.CanRestoreSize(_selectedPartition);
+
+    private static string FormatMinSize(PartitionEntryViewModel partition) => partition switch
+    {
+        { MinSize: { } minSize } when PartitionFileSystems.IsPfs3(partition.ExistingDosType.ToLowerInvariant()) =>
+            $"Min size {MediaOptions.FormatBytes(minSize)} for files and PFS3 reserved area, which can't be shrunk.",
+        { MinSize: { } minSize } => $"Min size {MediaOptions.FormatBytes(minSize)} for files in partition.",
+        { MinSizeError: { } error } => $"Min size can't be calculated: {error.TrimEnd('.')}.",
+        _ => "Calculating min size, which can take a while for large partitions."
+    };
 
     public string SelectedPartitionTitle => _selectedPartition == null
         ? string.Empty
@@ -488,7 +544,10 @@ public class PartitionViewModel : ViewModelBase
     public bool ShowSmartFileSystemPath => NeedsSmartFileSystem && !_downloadSmartFileSystem;
     public bool ShowAmigaFileSystems => RdbLayouts.Any();
     public bool ShowUseExperimental => RdbLayouts.Any(layout =>
-        layout.Partitions.Any(x => x.IsNew && PartitionFileSystems.IsPfs3(x.FileSystem)));
+        layout.Partitions.Any(x => (x.IsNew && PartitionFileSystems.IsPfs3(x.FileSystem)) || IsExpandedPfs3(x)));
+
+    private static bool IsExpandedPfs3(PartitionEntryViewModel partition) =>
+        partition.IsExpanded && PartitionFileSystems.IsPfs3(partition.ExistingDosType.ToLowerInvariant());
 
     public bool DownloadPfs3Aio
     {
@@ -604,6 +663,14 @@ public class PartitionViewModel : ViewModelBase
     public ReactiveCommand<Unit, Unit> ResizeRdbCommand { get; }
 
     /// <summary>
+    /// Set size of selected partition to min size, max size or size on disk in partition dialog.
+    /// </summary>
+    public ReactiveCommand<Unit, Unit> UseMinSizeCommand { get; }
+
+    public ReactiveCommand<Unit, Unit> UseMaxSizeCommand { get; }
+    public ReactiveCommand<Unit, Unit> UseOriginalSizeCommand { get; }
+
+    /// <summary>
     /// Import file system with dos type of selected partition from media in partition dialog.
     /// </summary>
     public ReactiveCommand<Unit, Unit> ImportFileSystemFromMediaCommand { get; }
@@ -712,6 +779,77 @@ public class PartitionViewModel : ViewModelBase
         if (segment != null)
             SetSelectedSegment(segment);
         UpdatePending();
+        UpdateMinSizeCalculation();
+    }
+
+    // ─── Min size of existing partitions ──────────────────────────────────────
+
+    /// <summary>
+    /// Start calculating min size for partition being edited or partitions shrunk, if it isn't known. Calculation is
+    /// cancelled, when it's no longer needed, as it reads from disk.
+    /// </summary>
+    private void UpdateMinSizeCalculation()
+    {
+        var (table, partition) = _isApplying ? default : FindPartitionWithUnknownMinSize();
+        if (ReferenceEquals(partition, _minSizePartition))
+            return;
+
+        _minSizeCancellation?.Cancel();
+        _minSizeCancellation = null;
+        _minSizePartition = partition;
+
+        if (table == null || partition is not { Number: { } number })
+            return;
+
+        _minSizeCancellation = new CancellationTokenSource();
+        _minSizeTask = CalculateMinSizeAsync(_minSizeTask, partition, table.Path, Source.Byteswap, number,
+            _minSizeCancellation);
+    }
+
+    private (DiskPartitionTable? Table, PartitionEntryViewModel? Partition) FindPartitionWithUnknownMinSize()
+    {
+        var partitions = ActiveTables.Where(x => x.Layout.IsRdb)
+            .SelectMany(table => table.Layout.Partitions.Select(partition => (Table: table, Partition: partition)))
+            .Where(x => x.Partition is { IsMinSizeUnknown: true, Number: not null })
+            .ToList();
+        var found = partitions.FindIndex(x => ReferenceEquals(x.Partition, _editedPartition));
+        if (found < 0)
+            found = partitions.FindIndex(x => x.Partition.IsShrunk);
+        return found < 0 ? default : partitions[found];
+    }
+
+    private async Task CalculateMinSizeAsync(Task previous, PartitionEntryViewModel partition, string path,
+        bool byteswap, int partitionNumber, CancellationTokenSource cancellation)
+    {
+        await previous;
+
+        using var _ = cancellation;
+        var token = cancellation.Token;
+        long? minSize = null;
+        string? error = null;
+        try
+        {
+            if (!token.IsCancellationRequested)
+                minSize = await Task.Run(() =>
+                    _imagingService.GetMinPartitionSizeAsync(path, byteswap, partitionNumber, token), token);
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+        }
+
+        // cancelled calculations are replaced, so result is ignored
+        if (token.IsCancellationRequested)
+            return;
+
+        _minSizePartition = null;
+        _minSizeCancellation = null;
+
+        // only min size text is raised, as raising size being edited resets it
+        partition.SetMinSize(minSize, error);
+        this.RaisePropertyChanged(nameof(EditorMaxSizeText));
+        UpdatePending();
+        UpdateMinSizeCalculation();
     }
 
     // ─── Changes ─────────────────────────────────────────────────────────────
@@ -899,11 +1037,21 @@ public class PartitionViewModel : ViewModelBase
         var state = partition.GetState();
         var sizeUnit = SizeUnit;
 
-        if (await ShowPartitionDialogAsync(layout, partition))
-            return;
+        _editedPartition = partition;
+        UpdateMinSizeCalculation();
+        try
+        {
+            if (await ShowPartitionDialogAsync(layout, partition))
+                return;
 
-        layout.RestorePartition(partition, state);
-        SizeUnit = sizeUnit;
+            layout.RestorePartition(partition, state);
+            SizeUnit = sizeUnit;
+        }
+        finally
+        {
+            _editedPartition = null;
+            UpdateMinSizeCalculation();
+        }
     }
 
     /// <summary>
@@ -1049,6 +1197,7 @@ public class PartitionViewModel : ViewModelBase
         SyncRigidDiskBlockReservations();
         RebuildSegments();
         UpdatePending();
+        UpdateMinSizeCalculation();
     }
 
     /// <summary>
@@ -1164,14 +1313,32 @@ public class PartitionViewModel : ViewModelBase
 
     private void RaiseEditorChanged()
     {
+        this.RaisePropertyChanged(nameof(CanEditSize));
+        this.RaisePropertyChanged(nameof(ExistingPartitionHelpText));
         this.RaisePropertyChanged(nameof(EditorSize));
         this.RaisePropertyChanged(nameof(EditorFreeSpacePreceding));
         this.RaisePropertyChanged(nameof(EditorFreeSpaceFollowing));
         this.RaisePropertyChanged(nameof(EditorMaxSizeText));
+        this.RaisePropertyChanged(nameof(CanUseMinSize));
+        this.RaisePropertyChanged(nameof(UseMinSizeHint));
+        this.RaisePropertyChanged(nameof(CanUseOriginalSize));
     }
 
-    private void EditSize(string value, Action<PartitionLayout, PartitionEntryViewModel, long> edit)
+    private void SetEditorSize(Action<PartitionLayout, PartitionEntryViewModel> edit)
     {
+        if (_layout != null && _selectedPartition != null)
+            edit(_layout, _selectedPartition);
+
+        RaiseEditorChanged();
+    }
+
+    private void EditSize(string value, string currentValue,
+        Action<PartitionLayout, PartitionEntryViewModel, long> edit)
+    {
+        // values shown are rounded, so leaving a field without changing it must not resize partition
+        if (value == currentValue)
+            return;
+
         if (_layout != null && _selectedPartition != null && TryParseUnitValue(value, out var bytes))
             edit(_layout, _selectedPartition, bytes);
 
@@ -1260,6 +1427,10 @@ public class PartitionViewModel : ViewModelBase
         if (layout.IsRdbResized)
             operations.Add(
                 $"{(layout.IsRdbShrunk ? "Shrink" : "Expand")} Rigid Disk Block from {MediaOptions.FormatBytes(layout.OriginalUsableEnd)} to {MediaOptions.FormatBytes(layout.UsableEnd)}{location}");
+
+        foreach (var partition in layout.Partitions.Where(x => x.IsResized))
+            operations.Add(
+                $"{(partition.IsExpanded ? "Expand" : "Shrink")} {layout.TableTypeName} partition #{partition.Number} {partition.ExistingDeviceName} from {MediaOptions.FormatBytes(partition.ResizableSize!.Value)} to {MediaOptions.FormatBytes(partition.Size)}{location}");
 
         foreach (var partition in layout.Partitions)
         {
@@ -1426,11 +1597,18 @@ public class PartitionViewModel : ViewModelBase
             else if (partition.DeviceName.Any(c => char.IsWhiteSpace(c) || c is ':' or '/'))
                 errors.Add($"Device name '{partition.DeviceName}' can't contain spaces, ':' or '/'");
 
-            if (PartitionFileSystems.IsPfs3(partition.FileSystem) && !_useExperimental &&
-                partition.Size > layout.Pfs3MaxPartitionSize)
-                errors.Add(
-                    $"Partition {partition.DeviceName} is larger than PFS3 max partition size of {MediaOptions.FormatBytes(layout.Pfs3MaxPartitionSize)}. Reduce size or use PFS3 experimental partition sizes");
         }
+
+        foreach (var partition in layout.Partitions.Where(x =>
+                     ((x.IsNew && PartitionFileSystems.IsPfs3(x.FileSystem)) || IsExpandedPfs3(x)) &&
+                     !_useExperimental && x.Size > layout.Pfs3MaxPartitionSize))
+            errors.Add(
+                $"Partition {partition.DeviceName} is larger than PFS3 max partition size of {MediaOptions.FormatBytes(layout.Pfs3MaxPartitionSize)}. Reduce size or use PFS3 experimental partition sizes");
+
+        // partition can be shrunk to less than min size, before min size is calculated
+        foreach (var partition in layout.Partitions.Where(x => x.IsShrunk && x.Size < x.MinSize))
+            errors.Add(
+                $"Partition #{partition.Number}{FormatDeviceName(partition)} can't be shrunk to {MediaOptions.FormatBytes(partition.Size)}, min size is {MediaOptions.FormatBytes(partition.MinSize!.Value)}{location}");
 
         foreach (var deviceName in layout.Partitions
                      .Where(x => !string.IsNullOrWhiteSpace(x.DeviceName))
@@ -1470,20 +1648,36 @@ public class PartitionViewModel : ViewModelBase
 
         var sourceTypeFormatted = Source.IsImageFile ? "image file" : "physical disk";
         var name = _media.Name ?? _media.Path;
+        var resizeWarning = plans.Any(x => x.ResizePartitions.Count > 0)
+            ? " Resizing partitions changes their file systems and can't be cancelled while a partition is being resized. Backup important data first."
+            : string.Empty;
         if (!await _dialogService.ShowConfirmDialogAsync("Partition",
-                $"Do you want to apply {_pendingOperations.Count} pending operation(s) to {sourceTypeFormatted} '{name}'? Data on initialized disk, deleted and formatted partitions will be lost."))
+                $"Do you want to apply {_pendingOperations.Count} pending operation(s) to {sourceTypeFormatted} '{name}'? Data on initialized disk, deleted and formatted partitions will be lost.{resizeWarning}"))
             return;
 
-        await Progress.RunAsync($"Partitioning {sourceTypeFormatted} '{name}'", async (progress, token) =>
+        _isApplying = true;
+        try
         {
-            foreach (var plan in plans)
-            {
-                token.ThrowIfCancellationRequested();
-                await _imagingService.PartitionAsync(plan, progress, token);
-            }
-        });
+            // stop calculating min size, so disk isn't in use when changing it
+            UpdateMinSizeCalculation();
+            var minSizeTask = _minSizeTask;
 
-        await LoadAsync(Source.Path);
+            await Progress.RunAsync($"Partitioning {sourceTypeFormatted} '{name}'", async (progress, token) =>
+            {
+                await minSizeTask;
+                foreach (var plan in plans)
+                {
+                    token.ThrowIfCancellationRequested();
+                    await _imagingService.PartitionAsync(plan, progress, token);
+                }
+            });
+
+            await LoadAsync(Source.Path);
+        }
+        finally
+        {
+            _isApplying = false;
+        }
     }
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
