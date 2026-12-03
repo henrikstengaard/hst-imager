@@ -16,7 +16,7 @@
     <TextBlock Text="{Binding Title}" FontSize="18" FontWeight="SemiBold" />
 
     <TextBlock TextWrapping="Wrap"
-               Text="Expand Rigid Disk Block to use free space after it, e.g. when an image file is written to a larger image file or physical disk, or shrink it to free space at end of it. Partitions and their data are kept and are not resized. To resize a partition, edit it or drag its right edge on partition page." />
+               Text="Expand Rigid Disk Block to use free space after it, e.g. when an image file is written to a larger image file or physical disk, or shrink it to free space at end of it. Partitions and their data are kept and are not resized. To resize a partition, edit it or drag handle at its right edge on partition page." />
 
     <Grid ColumnDefinitions="Auto,*">
       <ia:Icon Grid.Column="0" Value="fa-circle-info" Classes="field-icon" VerticalAlignment="Top" Margin="0,2,6,0" />
