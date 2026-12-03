@@ -271,6 +271,30 @@
                   ItemsSource="{x:Static vm:PartitionViewModel.SizeUnits}"
                   SelectedItem="{Binding SizeUnit}" />
       </Grid>
+      <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+        <Button x:Name="MinSizeButton" Command="{Binding UseMinSizeCommand}"
+                ToolTip.Tip="{Binding UseMinSizeHint}" ToolTip.ShowOnDisabled="True">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ia:Icon Value="fa-down-left-and-up-right-to-center" />
+            <TextBlock Text="Min" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="MaxSizeButton" Command="{Binding UseMaxSizeCommand}"
+                ToolTip.Tip="Use max size, which is limited by free space and file system">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ia:Icon Value="fa-arrows-left-right-to-line" />
+            <TextBlock Text="Max" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="OriginalSizeButton" Command="{Binding UseOriginalSizeCommand}"
+                IsVisible="{Binding !IsNewPartitionSelected}"
+                ToolTip.Tip="Use size of partition on disk" ToolTip.ShowOnDisabled="True">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <ia:Icon Value="fa-rotate-left" />
+            <TextBlock Text="Original" />
+          </StackPanel>
+        </Button>
+      </StackPanel>
       <TextBlock Classes="field-help" TextWrapping="Wrap"
                  Text="{Binding EditorMaxSizeText, StringFormat='{}{0} Press enter or leave field to update size.'}" />
     </StackPanel>

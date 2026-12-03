@@ -13,7 +13,7 @@ Hst Imager Gui:
 - Add collapsable details panel to progress showing recovery log messages appended while recovery is running and after it completes.
 - Add full repair to recovery page repairing partition tables and file systems in Rigid Disk Block partitions.
 - Read disk again after repairing in recovery page, so repaired partition tables and partitions can be selected.
-- Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk.
+- Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
 
 Hst Imager console:
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.

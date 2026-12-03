@@ -1449,7 +1449,7 @@ public class PartitionLayout
 
     /// <summary>
     /// Min size existing rigid disk block can be resized to, which is end of last partition. Shrinking requires
-    /// free space at end of rigid disk block, so partitions at end must be deleted to shrink it further.
+    /// free space at end of rigid disk block, so partitions at end must be shrunk or deleted to shrink it further.
     /// </summary>
     public long MinRdbSize => AlignUp(_partitions.Select(x => x.End).Append(UsableStart + Alignment).Max());
 
@@ -2060,6 +2060,41 @@ public class PartitionLayout
     /// </summary>
     public long GetMinSize(PartitionEntryViewModel partition) =>
         Math.Min(partition.MinSize ?? MinPartitionSize, partition.ResizableSize ?? MinPartitionSize);
+
+    /// <summary>
+    /// Max size partition can be resized to, limited by free space around new partition or following existing partition
+    /// and by its file system. Existing partitions already larger than max size of file system can be shrunk.
+    /// </summary>
+    public long GetMaxSize(PartitionEntryViewModel partition, bool useExperimental)
+    {
+        var (lower, upper) = GetBounds(partition);
+        return partition.ResizableSize is { } size
+            ? Math.Min(AlignDown(upper) - partition.Start,
+                Math.Max(size, GetMaxPartitionSize(partition.ExistingDosType.ToLowerInvariant(), useExperimental)))
+            : Math.Min(upper - AlignUp(lower), GetMaxPartitionSize(partition.FileSystem, useExperimental));
+    }
+
+    /// <summary>
+    /// Set size of partition to max size. New partition is moved to start of free space, if max size doesn't fit after
+    /// its start.
+    /// </summary>
+    public void SetMaxSize(PartitionEntryViewModel partition, bool useExperimental)
+    {
+        var upper = GetUpperBound(partition);
+        var maxSize = GetMaxSize(partition, useExperimental);
+        if (partition.Start + maxSize > upper)
+            SetFreeSpacePreceding(partition, 0);
+
+        // size is aligned up, when set, so max size of file system is aligned down to not exceed it
+        SetSize(partition, partition.Start + maxSize >= upper ? maxSize : AlignDown(maxSize));
+    }
+
+    /// <summary>
+    /// Existing partition is resized and its size on disk still fits in free space following it.
+    /// </summary>
+    public bool CanRestoreSize(PartitionEntryViewModel partition) =>
+        partition is { CanResize: true, IsResized: true } &&
+        partition.Start + partition.ResizableSize!.Value <= GetUpperBound(partition);
 
     /// <summary>
     /// Resize end of new partition or existing partition, which can be resized, keeping its start.

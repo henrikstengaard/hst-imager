@@ -119,6 +119,15 @@ public class PartitionViewModel : ViewModelBase
             this.WhenAnyValue(x => x.CanImportFileSystem));
         RemoveImportedFileSystemCommand = ReactiveCommand.Create(RemoveImportedFileSystem,
             this.WhenAnyValue(x => x.IsImportedFileSystemSelected));
+        UseMinSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetSize(partition, 0)),
+            this.WhenAnyValue(x => x.CanUseMinSize));
+        UseMaxSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetMaxSize(partition, _useExperimental)),
+            this.WhenAnyValue(x => x.CanEditSize));
+        UseOriginalSizeCommand = ReactiveCommand.Create(
+            () => SetEditorSize((layout, partition) => layout.SetSize(partition, partition.ResizableSize!.Value)),
+            this.WhenAnyValue(x => x.CanUseOriginalSize));
         ResetCommand = ReactiveCommand.CreateFromTask(ResetAsync, this.WhenAnyValue(x => x.HasMedia));
         ApplyCommand = ReactiveCommand.CreateFromTask(ApplyAsync,
             this.WhenAnyValue(x => x.CanApply, x => x.Progress.IsRunning, (canApply, running) => canApply && !running));
@@ -308,7 +317,7 @@ public class PartitionViewModel : ViewModelBase
     public string ResizeRdbHint => _layout switch
     {
         { CanResizeRdb: true } =>
-            $"Resize selected {_layout.TableTypeName}{FormatContainer(_layout)} to use free space after it or free space at end of it",
+            $"Resize selected {_layout.TableTypeName}{FormatContainer(_layout)} to use free space after it or free space at end of it. Edit a partition to resize it",
         { IsRdb: true } => "Rigid Disk Block being initialized is resized by initializing it again",
         _ => "Select a Rigid Disk Block partition or unallocated space to resize Rigid Disk Block"
     };
@@ -488,21 +497,28 @@ public class PartitionViewModel : ViewModelBase
         get
         {
             if (_selectedPartition == null || _layout == null) return string.Empty;
-            var (lower, upper) = _layout.GetBounds(_selectedPartition);
-            if (_selectedPartition.ResizableSize is { } size)
-            {
-                // partitions already larger than max size of file system can be shrunk
-                var maxExistingSize = Math.Min(_layout.AlignDown(upper) - _selectedPartition.Start,
-                    Math.Max(size, _layout.GetMaxPartitionSize(
-                        _selectedPartition.ExistingDosType.ToLowerInvariant(), _useExperimental)));
-                return $"{FormatMinSize(_selectedPartition)} Max size {MediaOptions.FormatBytes(maxExistingSize)}.";
-            }
-
-            var maxSize = Math.Min(upper - _layout.AlignUp(lower),
-                _layout.GetMaxPartitionSize(_selectedPartition.FileSystem, _useExperimental));
-            return $"Min size {MediaOptions.FormatBytes(_layout.MinPartitionSize)}, max size {MediaOptions.FormatBytes(maxSize)}.";
+            var maxSize = MediaOptions.FormatBytes(_layout.GetMaxSize(_selectedPartition, _useExperimental));
+            return _selectedPartition.ResizableSize.HasValue
+                ? $"{FormatMinSize(_selectedPartition)} Max size {maxSize}."
+                : $"Min size {MediaOptions.FormatBytes(_layout.MinPartitionSize)}, max size {maxSize}.";
         }
     }
+
+    /// <summary>
+    /// Min size can be used for new partitions and existing partitions, when their min size is calculated.
+    /// </summary>
+    public bool CanUseMinSize => _selectedPartition is { IsNew: true } or { CanResize: true, MinSize: not null };
+
+    public string UseMinSizeHint => _selectedPartition switch
+    {
+        { CanResize: true, MinSizeError: not null } => "Min size can't be calculated",
+        { CanResize: true, MinSize: null } => "Min size is being calculated",
+        { CanResize: true } => "Use min size, which leaves little or no free space in partition",
+        _ => "Use min size"
+    };
+
+    public bool CanUseOriginalSize =>
+        _layout != null && _selectedPartition != null && _layout.CanRestoreSize(_selectedPartition);
 
     private static string FormatMinSize(PartitionEntryViewModel partition) => partition switch
     {
@@ -645,6 +661,14 @@ public class PartitionViewModel : ViewModelBase
     /// Show resize dialog to resize selected existing rigid disk block.
     /// </summary>
     public ReactiveCommand<Unit, Unit> ResizeRdbCommand { get; }
+
+    /// <summary>
+    /// Set size of selected partition to min size, max size or size on disk in partition dialog.
+    /// </summary>
+    public ReactiveCommand<Unit, Unit> UseMinSizeCommand { get; }
+
+    public ReactiveCommand<Unit, Unit> UseMaxSizeCommand { get; }
+    public ReactiveCommand<Unit, Unit> UseOriginalSizeCommand { get; }
 
     /// <summary>
     /// Import file system with dos type of selected partition from media in partition dialog.
@@ -1295,6 +1319,17 @@ public class PartitionViewModel : ViewModelBase
         this.RaisePropertyChanged(nameof(EditorFreeSpacePreceding));
         this.RaisePropertyChanged(nameof(EditorFreeSpaceFollowing));
         this.RaisePropertyChanged(nameof(EditorMaxSizeText));
+        this.RaisePropertyChanged(nameof(CanUseMinSize));
+        this.RaisePropertyChanged(nameof(UseMinSizeHint));
+        this.RaisePropertyChanged(nameof(CanUseOriginalSize));
+    }
+
+    private void SetEditorSize(Action<PartitionLayout, PartitionEntryViewModel> edit)
+    {
+        if (_layout != null && _selectedPartition != null)
+            edit(_layout, _selectedPartition);
+
+        RaiseEditorChanged();
     }
 
     private void EditSize(string value, string currentValue,
