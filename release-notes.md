@@ -30,7 +30,7 @@ Hst Imager console:
 - Add rdb part min-size command to calculate the min size a partition in Rigid Disk Block can be resized to.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
-- Update Hst.Amiga to v1.0.295, Hst.Core and hst.compression to v1.0.104.
+- Update Hst.Amiga to v1.0.296, Hst.Core and hst.compression to v1.0.104.
 
 ## v1.0
 
