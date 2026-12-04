@@ -7,13 +7,18 @@ on:
         description: 'Only build artifacts, skip creating draft release'
         type: boolean
         default: false
-      publish_package:
-        description: 'Publish Hst.Imager.Core package to NuGet'
+      build_package:
+        description: 'Build package, builds and publishes Hst.Imager.Core NuGet package'
         type: boolean
         default: false
+      build_release:
+        description: 'Build release, builds console and gui apps and creates draft release'
+        type: boolean
+        default: true
 
 jobs:
   build-package:
+    if: inputs.build_package
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
@@ -44,20 +49,19 @@ jobs:
           retention-days: 3
 
       - name: NuGet login
-        if: inputs.publish_package
         uses: NuGet/login@v1
         id: nuget-login
         with:
           user: ${{ secrets.NUGET_USER }}
 
       - name: Push
-        if: inputs.publish_package
         run: |
           dotnet nuget add source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --name github --username ${{ github.repository_owner }} --password ${{ github.token }} --store-password-in-clear-text
           dotnet nuget push ./artifacts/*.nupkg --source "github" --skip-duplicate --api-key ${{ secrets.GITHUB_TOKEN }}
           dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --skip-duplicate --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
 
   build-console:
+    if: inputs.build_release
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -284,6 +288,7 @@ jobs:
         if: always() && env.MACOS_KEYCHAIN != ''
 
   build-gui:
+    if: inputs.build_release
     runs-on: ${{ matrix.os }}
     # id token is used by azure login for code signing windows gui app
     permissions:
@@ -696,8 +701,8 @@ jobs:
 
   publish:
     needs: [build-console, sign-console, sign-console-macos, build-gui]
-    # skip draft release, when only building artifacts. runs when sign console jobs are skipped, but not when any job failed
-    if: ${{ !inputs.artifacts_only && !cancelled() && !contains(needs.*.result, 'failure') }}
+    # skip draft release, when not building release or only building artifacts. runs when sign console jobs are skipped, but not when any job failed
+    if: ${{ inputs.build_release && !inputs.artifacts_only && !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: windows-latest
     # id token, attestations and artifact metadata are used by build provenance attestation of release artifacts
     permissions:
