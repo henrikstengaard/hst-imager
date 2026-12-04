@@ -36,7 +36,7 @@ public class AmigaVolume : IVolume
     /// <param name="partitionTableType">Partition table type.</param>
     /// <param name="partitionNumber">Partition number.</param>
     /// <param name="fileSystemVolume">Mounted Amiga file system volume.</param>
-    /// <param name="ownsMedia">Dispose file system volume and media, when volume is disposed.</param>
+    /// <param name="ownsMedia">Dispose media, when volume is disposed. File system volume is always disposed.</param>
     public AmigaVolume(Media media, PartitionTableType partitionTableType, int partitionNumber,
         IFileSystemVolume fileSystemVolume, bool ownsMedia = true)
     {
@@ -69,7 +69,8 @@ public class AmigaVolume : IVolume
             return;
         }
 
-        _fileSystemVolume.Flush().GetAwaiter().GetResult();
+        // dispose file system volume flushes it
+        _fileSystemVolume.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
         if (Media?.Stream is { CanWrite: true })
         {
@@ -78,7 +79,6 @@ public class AmigaVolume : IVolume
 
         if (_ownsMedia)
         {
-            _fileSystemVolume.DisposeAsync().AsTask().GetAwaiter().GetResult();
             Media?.Dispose();
         }
 

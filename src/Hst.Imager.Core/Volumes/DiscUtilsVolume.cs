@@ -39,7 +39,7 @@ public partial class DiscUtilsVolume : IVolume
     /// <param name="partitionTableType">Partition table type.</param>
     /// <param name="partitionNumber">Partition number.</param>
     /// <param name="fileSystem">Mounted file system.</param>
-    /// <param name="ownsMedia">Dispose file system and media, when volume is disposed.</param>
+    /// <param name="ownsMedia">Dispose media, when volume is disposed. File system is always disposed.</param>
     public DiscUtilsVolume(Media media, PartitionTableType partitionTableType, int partitionNumber,
         IFileSystem fileSystem, bool ownsMedia = true)
     {
@@ -80,18 +80,18 @@ public partial class DiscUtilsVolume : IVolume
             return;
         }
 
+        if (_fileSystem is IDisposable disposable)
+        {
+            disposable.Dispose();
+        }
+
+        if (Media?.Stream is { CanWrite: true })
+        {
+            Media.Stream.Flush();
+        }
+
         if (_ownsMedia)
         {
-            if (_fileSystem is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
-
-            if (Media?.Stream is { CanWrite: true })
-            {
-                Media.Stream.Flush();
-            }
-
             Media?.Dispose();
         }
 

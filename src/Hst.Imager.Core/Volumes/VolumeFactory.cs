@@ -45,6 +45,13 @@ public class VolumeFactory : IDisposable
     private readonly VolumeMounter _volumeMounter;
     private readonly Dictionary<string, (IVolume Volume, bool Writable)> _volumes = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<IVolume> _openedVolumes = [];
+
+    /// <summary>
+    /// Medias with partitions opened as volumes. Command helper returns the same media for partitions in the
+    /// same media, so medias can't be disposed before all volumes are disposed.
+    /// </summary>
+    private readonly HashSet<Media> _openedMedias = new(ReferenceEqualityComparer.Instance);
+
     private LocalDirectoryVolume _localDirectoryVolume;
     private bool _disposed;
 
@@ -77,14 +84,26 @@ public class VolumeFactory : IDisposable
             return;
         }
 
-        foreach (var volume in _openedVolumes.Distinct())
-        {
-            volume.Dispose();
-        }
-
-        _openedVolumes.Clear();
-        _volumes.Clear();
         _disposed = true;
+
+        try
+        {
+            foreach (var volume in _openedVolumes.Distinct())
+            {
+                volume.Dispose();
+            }
+        }
+        finally
+        {
+            foreach (var media in _openedMedias)
+            {
+                media.Dispose();
+            }
+
+            _openedVolumes.Clear();
+            _openedMedias.Clear();
+            _volumes.Clear();
+        }
     }
 
     private T AddVolume<T>(T volume, string cacheKey = null, bool writable = false) where T : IVolume
@@ -231,9 +250,16 @@ public class VolumeFactory : IDisposable
 
         if (volumeResult.IsFaulted)
         {
-            media.Dispose();
+            // media is still used, if another partition in the same media is opened
+            if (!_openedMedias.Contains(mediaOpenResult.Value))
+            {
+                media.Dispose();
+            }
+
             return new Result<VolumePath>(volumeResult.Error);
         }
+
+        _openedMedias.Add(mediaOpenResult.Value);
 
         var (volume, pathComponents) = volumeResult.Value;
         AddVolume(volume, cacheKey, writable);
@@ -325,7 +351,7 @@ public class VolumeFactory : IDisposable
             }
 
             return new Result<(IVolume, string[])>((new DiscUtilsVolume(media, PartitionTableType.None, 0,
-                fileSystemResult.Value), parts));
+                fileSystemResult.Value, ownsMedia: false), parts));
         }
 
         if (IsAdf(dataType, mediaPath))
@@ -337,7 +363,7 @@ public class VolumeFactory : IDisposable
             }
 
             return new Result<(IVolume, string[])>((new AmigaVolume(media, PartitionTableType.RigidDiskBlock, 0,
-                fileSystemVolumeResult.Value), parts));
+                fileSystemVolumeResult.Value, ownsMedia: false), parts));
         }
 
         if (parts.Length == 0)
@@ -366,7 +392,8 @@ public class VolumeFactory : IDisposable
 
                 var (partitionNumber, fileSystem) = fileSystemResult.Value;
                 return new Result<(IVolume, string[])>((new DiscUtilsVolume(media,
-                    PartitionTableType.MasterBootRecord, partitionNumber, fileSystem), rootPathComponents));
+                    PartitionTableType.MasterBootRecord, partitionNumber, fileSystem, ownsMedia: false),
+                    rootPathComponents));
             }
             case "gpt":
             {
@@ -379,7 +406,8 @@ public class VolumeFactory : IDisposable
 
                 var (partitionNumber, fileSystem) = fileSystemResult.Value;
                 return new Result<(IVolume, string[])>((new DiscUtilsVolume(media,
-                    PartitionTableType.GuidPartitionTable, partitionNumber, fileSystem), rootPathComponents));
+                    PartitionTableType.GuidPartitionTable, partitionNumber, fileSystem, ownsMedia: false),
+                    rootPathComponents));
             }
             case "rdb":
             {
@@ -391,7 +419,7 @@ public class VolumeFactory : IDisposable
 
                 var (partitionNumber, fileSystemVolume) = fileSystemVolumeResult.Value;
                 return new Result<(IVolume, string[])>((new AmigaVolume(media, PartitionTableType.RigidDiskBlock,
-                    partitionNumber, fileSystemVolume), rootPathComponents));
+                    partitionNumber, fileSystemVolume, ownsMedia: false), rootPathComponents));
             }
             default:
                 return new Result<(IVolume, string[])>(new Error(
