@@ -645,7 +645,7 @@ hst.imager recovery pt repair 4gb.vhd\rdb --mode rebuild --yes
 
 ### Full repair
 
-Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
+Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
 
 Example of full repair of partition tables and file systems on a 4GB vhd image file:
 ```

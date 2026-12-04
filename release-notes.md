@@ -11,9 +11,11 @@ Hst Imager Gui:
 - Add formatting Smart File System (SFS0) partitions in Rigid Disk Block in partition page with option to download SmartFilesystem from aminet.net.
 - Add recovery page for scanning and repairing partition tables (RDB, GPT and MBR scan) and Amiga file systems (FFS, PFS3 and SFS) and salvaging directories and files from Amiga file systems to a directory with UAE metadata. A detailed log is written next to the image file or in the home directory for physical disks.
 - Add collapsable details panel to progress showing recovery log messages appended while recovery is running and after it completes.
-- Add full repair to recovery page repairing partition tables and file systems in Rigid Disk Block partitions.
+- Add full repair to recovery page repairing partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
 - Read disk again after repairing in recovery page, so repaired partition tables and partitions can be selected.
+- Add partitions in PiStorm Rigid Disk Blocks to targets for scanning, repairing and salvaging file systems in recovery page.
 - Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
+- Add moving existing Rigid Disk Block partitions to partition page by dragging them or using cut and paste. New and existing partitions can be moved over other partitions, if there's room for them on the other side.
 
 Hst Imager console:
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.
@@ -25,11 +27,12 @@ Hst Imager console:
 - Format command asks to download SmartFilesystem from aminet.net, if file system path is not set for SFS0.
 - File systems in amiga hunk format (68k) are preferred when finding file systems in media containing file systems for multiple platforms, e.g. SFS.lha with SmartFilesystem for AmigaOS 3.x and AmigaOS 4.
 - Add recovery command with partition table scan and repair (RDB, GPT and MBR scan) and file system scan, repair and salvage (FFS, PFS3 and SFS) sub commands. A detailed log is written next to the image file or in the home directory for physical drives. Repair asks to confirm repair, unless --yes is set. Salvage writes UAEFSDB or UAE metafiles.
-- Add recovery repair command for full repair of partition tables and file systems in Rigid Disk Block partitions.
+- Add recovery repair command for full repair of partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
 - Add rdb part resize command to expand or shrink a partition in Rigid Disk Block including its file system (DOS\0-7, PFS3 and SFS0).
 - Add rdb part min-size command to calculate the min size a partition in Rigid Disk Block can be resized to.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
+- Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
 
 ## v1.0

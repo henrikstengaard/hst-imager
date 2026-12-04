@@ -5,6 +5,7 @@ using Hst.Amiga.RigidDiskBlocks;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Models;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -69,6 +70,49 @@ namespace Hst.Imager.Core.Helpers
                 media, pathResult.Value.FileSystemPath, pathResult.Value.DirectorySeparatorChar);
 
             return piStormRdbMediaResult.HasPiStormRdb ? piStormRdbMediaResult.Media : media;
+        }
+
+        /// <summary>
+        /// Get partition table and number of PiStorm Rigid Disk Block partitions in guid partition table and master boot
+        /// record of media, e.g. "mbr" and 2. Partitions present in both are only returned for guid partition table.
+        /// </summary>
+        public static IReadOnlyList<(string PartitionTable, int PartitionNumber)> GetPiStormRdbPartitions(Media media)
+        {
+            using var disk = new DiscUtils.Raw.Disk(media.Stream, Ownership.None);
+
+            var partitions = new List<(string PartitionTable, int PartitionNumber)>();
+            var firstSectors = new HashSet<long>();
+
+            foreach (var partitionTable in new[] { "gpt", "mbr" })
+            {
+                DiscUtils.Partitions.PartitionTable diskPartitionTable;
+                try
+                {
+                    diskPartitionTable = partitionTable == "gpt"
+                        ? new GuidPartitionTable(disk)
+                        : new BiosPartitionTable(disk);
+                }
+                catch (Exception)
+                {
+                    // partition table doesn't exist or is damaged
+                    continue;
+                }
+
+                for (var i = 0; i < diskPartitionTable.Partitions.Count; i++)
+                {
+                    var partitionInfo = diskPartitionTable.Partitions[i];
+                    var isPiStormRdb = partitionTable == "gpt"
+                        ? partitionInfo.GuidType == Constants.GuidPartitionTypes.PiStormRdb
+                        : partitionInfo.BiosType == Constants.BiosPartitionTypes.PiStormRdb;
+
+                    if (isPiStormRdb && firstSectors.Add(partitionInfo.FirstSector))
+                    {
+                        partitions.Add((partitionTable, i + 1));
+                    }
+                }
+            }
+
+            return partitions;
         }
 
         /// <summary>

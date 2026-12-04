@@ -44,6 +44,7 @@ public class RecoveryViewModel : ViewModelBase
     private RecoveryOperationOption _selectedOperation;
     private List<SelectOption> _targetOptions = [];
     private SelectOption? _selectedTarget;
+    private string? _previousTarget;
     private RecoveryModeOption _selectedRdbMode;
     private UaeMetadataOption _selectedUaeMetadata;
     private bool _salvageOrphans = true;
@@ -105,7 +106,7 @@ public class RecoveryViewModel : ViewModelBase
             new RecoveryOperationOption
             {
                 Title = "Full repair", Value = RecoveryOperation.FullRepair,
-                Description = "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions."
+                Description = "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks."
             }
         ];
         _selectedOperation = OperationOptions[0];
@@ -138,8 +139,8 @@ public class RecoveryViewModel : ViewModelBase
         ResetCommand = ReactiveCommand.Create(() => _navigationService.NavigateTo("Recovery"),
             this.WhenAnyValue(x => x.Progress.IsRunning, running => !running));
 
-        // update targets available for operation, when media is loaded
-        this.WhenAnyValue(x => x.Source.Media).Subscribe(_ => UpdateTargetOptions());
+        // update targets available for operation, when media is loaded and its partition tables are read
+        this.WhenAnyValue(x => x.Source.Media, x => x.SourceLayout.ReadMedia).Subscribe(_ => UpdateTargetOptions());
 
         _ = Source.InitializeAsync();
     }
@@ -195,10 +196,10 @@ public class RecoveryViewModel : ViewModelBase
     public string StartIcon => IsRepair ? "fa-screwdriver-wrench" : IsSalvage ? "fa-life-ring" : "fa-stethoscope";
 
     public string TargetHint => _selectedOperation.Value == RecoveryOperation.FullRepair
-        ? "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions are repaired."
+        ? "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions are repaired. Select disk to include all PiStorm Rigid Disk Blocks in its partitions."
         : IsPartitionTableOperation
         ?"Partition tables present are detected, when disk is selected. Select Rigid Disk Block to scan or repair a Rigid Disk Block, which is damaged and not detected."
-        : "Only partitions with Amiga file systems FFS, PFS3 and SFS are listed. If partitions are missing due to a damaged Rigid Disk Block, repair partition table first.";
+        : "Only partitions with Amiga file systems FFS, PFS3 and SFS are listed including partitions in PiStorm Rigid Disk Blocks. If partitions are missing due to a damaged Rigid Disk Block, repair partition table first.";
 
     /// <summary>
     /// Targets available for selected operation and disk with path as value.
@@ -217,6 +218,7 @@ public class RecoveryViewModel : ViewModelBase
 
     public string TargetPlaceholder => !Source.IsSelected
         ? "Select disk first"
+        : IsReadingPartitionTables ? "Reading partition tables"
         : IsPartitionTableOperation ? "No partition tables found" : "No partitions with supported file systems found";
 
     public RecoveryModeOption SelectedRdbMode
@@ -237,18 +239,22 @@ public class RecoveryViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _salvageOrphans, value);
     }
 
+    private bool IsReadingPartitionTables => !ReferenceEquals(Source.Media, SourceLayout.ReadMedia);
+
     /// <summary>
-    /// Update targets available for selected operation from disk info of selected disk. Selects previously
-    /// selected target, if available. Otherwise first target is selected.
+    /// Update targets available for selected operation from partition tables of selected disk. Selects previously
+    /// selected target, if available. Otherwise first target is selected. No targets are available, while partition
+    /// tables are being read, and previously selected target is kept until they are.
     /// </summary>
     private void UpdateTargetOptions()
     {
-        var previous = _selectedTarget?.Value;
-        var options = Source.Media == null
+        _previousTarget = _selectedTarget?.Value ?? _previousTarget;
+        var previous = _previousTarget;
+        var options = Source.Media == null || IsReadingPartitionTables
             ? []
             : IsPartitionTableOperation
                 ? RecoveryTargetOptions.GetPartitionTableOptions(Source.Media)
-                : RecoveryTargetOptions.GetFileSystemOptions(Source.Media);
+                : RecoveryTargetOptions.GetFileSystemOptions(Source.Media, SourceLayout.Tables);
 
         TargetOptions = options;
         SelectedTarget = options.FirstOrDefault(x => x.Value == previous) ?? options.FirstOrDefault();

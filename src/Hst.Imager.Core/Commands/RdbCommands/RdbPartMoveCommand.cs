@@ -22,28 +22,45 @@ namespace Hst.Imager.Core.Commands.RdbCommands
         private readonly string path;
         private readonly int partitionNumber;
         private readonly uint startCylinder;
+        private readonly bool checkOnly;
         private long statusBytesProcessed;
         private TimeSpan statusTimeElapsed;
 
         public event EventHandler<IoErrorEventArgs> SrcError;
         public event EventHandler<IoErrorEventArgs> DestError;
 
+        /// <summary>
+        /// Stage of move started, e.g. checking file system or moving data.
+        /// </summary>
+        public event EventHandler<string> StageChanged;
+
+        /// <param name="logger">Logger.</param>
+        /// <param name="commandHelper">Command helper.</param>
+        /// <param name="physicalDrives">Physical drives.</param>
+        /// <param name="path">Path to physical drive or image file.</param>
+        /// <param name="partitionNumber">Partition number starting from 1.</param>
+        /// <param name="startCylinder">New start cylinder of partition.</param>
+        /// <param name="checkOnly">Only check file system in partition can be moved without moving it. New start
+        /// cylinder isn't checked, as it can be used by another partition, which is moved first.</param>
         public RdbPartMoveCommand(ILogger<RdbPartMoveCommand> logger, ICommandHelper commandHelper,
-            IEnumerable<IPhysicalDrive> physicalDrives, string path, int partitionNumber, uint startCylinder)
+            IEnumerable<IPhysicalDrive> physicalDrives, string path, int partitionNumber, uint startCylinder,
+            bool checkOnly = false)
         {
             this.logger = logger;
             this.commandHelper = commandHelper;
             this.physicalDrives = physicalDrives;
             this.path = path;
             this.partitionNumber = partitionNumber;
-            this.startCylinder = (uint)startCylinder;
+            this.startCylinder = startCylinder;
+            this.checkOnly = checkOnly;
             this.statusBytesProcessed = 0;
             this.statusTimeElapsed = TimeSpan.Zero;
         }
 
         public override async Task<Result> Execute(CancellationToken token)
         {
-            OnInformationMessage($"Moving partition in Rigid Disk Block at '{path}'");
+            OnInformationMessage(
+                $"{(checkOnly ? "Checking" : "Moving")} partition in Rigid Disk Block at '{path}'");
 
             OnDebugMessage($"Opening '{path}' as writable");
 
@@ -67,7 +84,7 @@ namespace Hst.Imager.Core.Commands.RdbCommands
 
             var partitionBlocks = rigidDiskBlock.PartitionBlocks.ToList();
 
-            OnDebugMessage($"Moving partition number '{partitionNumber}'");
+            OnDebugMessage($"{(checkOnly ? "Checking" : "Moving")} partition number '{partitionNumber}'");
 
             if (partitionNumber < 1 || partitionNumber > partitionBlocks.Count)
             {
@@ -75,6 +92,13 @@ namespace Hst.Imager.Core.Commands.RdbCommands
             }
 
             var partitionBlock = partitionBlocks[partitionNumber - 1];
+
+            if (checkOnly)
+            {
+                return await RdbPartitionFileSystemHelper.HasFileSystem(stream, partitionBlock)
+                    ? await CheckFileSystem(stream, partitionBlock, partitionBlock.LowCyl, token)
+                    : new Result();
+            }
 
             OnInformationMessage($"Rigid Disk Block:");
             OnInformationMessage($"- Start cylinder '{rigidDiskBlock.LoCylinder}'");
@@ -122,17 +146,33 @@ namespace Hst.Imager.Core.Commands.RdbCommands
                 : await MoveData(media, stream, rigidDiskBlock, partitionBlock, endCylinder, token);
         }
 
+        private void OnStageChanged(string stage)
+        {
+            OnInformationMessage(stage);
+            StageChanged?.Invoke(this, stage);
+        }
+
+        /// <summary>
+        /// Check file system with a dry run, which doesn't write anything.
+        /// </summary>
+        private async Task<Result> CheckFileSystem(Stream stream, PartitionBlock partitionBlock, uint newLowCyl,
+            CancellationToken token)
+        {
+            OnStageChanged("Checking file system");
+
+            var dryRunResult = await RdbPartitionFileSystemHelper.Move(stream, partitionBlock, partitionNumber,
+                new PartitionMoveOptions { NewLowCyl = newLowCyl, DryRun = true }, token);
+            return dryRunResult.IsFaulted ? new Result(dryRunResult.Error) : new Result();
+        }
+
         private async Task<Result> MoveFileSystem(Stream stream, PartitionBlock partitionBlock,
             CancellationToken token)
         {
             // dry run checks file system, so errors are found before anything is written
-            OnInformationMessage("Checking file system");
-
-            var dryRunResult = await RdbPartitionFileSystemHelper.Move(stream, partitionBlock, partitionNumber,
-                new PartitionMoveOptions { NewLowCyl = startCylinder, DryRun = true }, token);
-            if (dryRunResult.IsFaulted)
+            var checkResult = await CheckFileSystem(stream, partitionBlock, startCylinder, token);
+            if (checkResult.IsFaulted)
             {
-                return new Result(dryRunResult.Error);
+                return checkResult;
             }
 
             token.ThrowIfCancellationRequested();
@@ -142,7 +182,7 @@ namespace Hst.Imager.Core.Commands.RdbCommands
                 new PartitionMoveOptions
                 {
                     NewLowCyl = startCylinder,
-                    Progress = new RdbPartitionProgress(this, OnInformationMessage)
+                    Progress = new RdbPartitionProgress(this, OnStageChanged)
                 }, CancellationToken.None);
             if (moveResult.IsFaulted)
             {
@@ -163,6 +203,15 @@ namespace Hst.Imager.Core.Commands.RdbCommands
             var srcOffset = PartitionGeometry.GetStartOffset(partitionBlock);
             var destOffset = startCylinder * PartitionGeometry.GetCylinderSize(partitionBlock);
             var copySize = PartitionGeometry.GetSize(partitionBlock);
+
+            // move overwriting its own data can't be cancelled, as data is neither complete at old nor new position
+            if (Math.Abs(destOffset - srcOffset) < copySize)
+            {
+                token.ThrowIfCancellationRequested();
+                token = CancellationToken.None;
+            }
+
+            OnStageChanged("Moving data");
 
             using var streamCopier = new StreamCopier();
             streamCopier.DataProcessed += (_, e) =>

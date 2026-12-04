@@ -16,9 +16,9 @@ namespace Hst.Imager.Core.Tests.CommandTests.RdbCommandTests;
 public class GivenRdbPartMoveCommandWithFileSystems : RdbPartitionTestBase
 {
     private static Task<Result> Move(TestCommandHelper testCommandHelper, string path, int partitionNumber,
-        uint startCylinder) =>
+        uint startCylinder, bool checkOnly = false) =>
         new RdbPartMoveCommand(new NullLogger<RdbPartMoveCommand>(), testCommandHelper, [], path, partitionNumber,
-            startCylinder).Execute(CancellationToken.None);
+            startCylinder, checkOnly).Execute(CancellationToken.None);
 
     [Theory]
     [InlineData("PFS3")]
@@ -41,6 +41,107 @@ public class GivenRdbPartMoveCommandWithFileSystems : RdbPartitionTestBase
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.Equal(startCylinder, (await ReadPartitionBlock(testCommandHelper, path)).LowCyl);
         Assert.Equal(data, await ReadFile(testCommandHelper, path, "file1"));
+    }
+
+    [Theory]
+    [InlineData("PFS3")]
+    [InlineData("DOS3")]
+    [InlineData("SFS0")]
+    public async Task When_MovingPartitionOverAnotherPartition_Then_FilesInBothPartitionsAreSame(string dosType)
+    {
+        // arrange - disk with 2 formatted partitions with files and free space after them
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateRdbDisk(testCommandHelper, path, 50.MB(), dosType, true, 10.MB(), 15.MB());
+        var data1 = CreateFileData(2 * 1024 * 1024);
+        var data2 = CreateFileData(3 * 1024 * 1024);
+        await WriteFile(testCommandHelper, path, "file1", data1);
+        await WriteFile(testCommandHelper, path, "file2", data2, 2);
+        var partitionBlock2 = await ReadPartitionBlock(testCommandHelper, path, 2);
+
+        // act - move partition 1 after partition 2
+        var result = await Move(testCommandHelper, path, 1, partitionBlock2.HighCyl + 1);
+
+        // assert - partition 1 is moved and keeps its number, partition 2 isn't changed
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var movedPartitionBlock = await ReadPartitionBlock(testCommandHelper, path);
+        Assert.Equal("DH0", movedPartitionBlock.DriveName);
+        Assert.Equal(partitionBlock2.HighCyl + 1, movedPartitionBlock.LowCyl);
+        Assert.Equal(partitionBlock2.LowCyl, (await ReadPartitionBlock(testCommandHelper, path, 2)).LowCyl);
+
+        // assert - files are same
+        Assert.Equal(data1, await ReadFile(testCommandHelper, path, "file1"));
+        Assert.Equal(data2, await ReadFile(testCommandHelper, path, "file2", 2));
+    }
+
+    [Fact]
+    public async Task When_ExecutingPlannedMovesSwitchingPartitions_Then_FilesInBothPartitionsAreSame()
+    {
+        // arrange - disk with 2 formatted partitions with files and free space after them
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateRdbDisk(testCommandHelper, path, 50.MB(), "PFS3", true, 10.MB(), 15.MB());
+        var data1 = CreateFileData(2 * 1024 * 1024);
+        var data2 = CreateFileData(3 * 1024 * 1024);
+        await WriteFile(testCommandHelper, path, "file1", data1);
+        await WriteFile(testCommandHelper, path, "file2", data2, 2);
+
+        // arrange - plan moves to place partition 2 before partition 1
+        var partitionBlock1 = await ReadPartitionBlock(testCommandHelper, path);
+        var partitionBlock2 = await ReadPartitionBlock(testCommandHelper, path, 2);
+        var cylinderSize = PartitionGeometry.GetCylinderSize(partitionBlock1);
+        var start = PartitionGeometry.GetStartOffset(partitionBlock1);
+        var newStart1 = start + PartitionGeometry.GetSize(partitionBlock2);
+        var planResult = RdbPartitionMovePlanner.Plan(
+        [
+            new RdbPartitionPosition(1, start, newStart1, PartitionGeometry.GetSize(partitionBlock1)),
+            new RdbPartitionPosition(2, PartitionGeometry.GetStartOffset(partitionBlock2), start,
+                PartitionGeometry.GetSize(partitionBlock2))
+        ], start, 49.MB(), cylinderSize);
+        Assert.True(planResult.IsSuccess, planResult.Error?.Message);
+
+        // act - execute planned moves
+        foreach (var move in planResult.Value)
+        {
+            var result = await Move(testCommandHelper, path, move.Number, (uint)(move.StartOffset / cylinderSize));
+            Assert.True(result.IsSuccess, result.Error?.Message);
+        }
+
+        // assert - partitions are switched and files are same
+        Assert.Equal(newStart1,
+            PartitionGeometry.GetStartOffset(await ReadPartitionBlock(testCommandHelper, path)));
+        Assert.Equal(start, PartitionGeometry.GetStartOffset(await ReadPartitionBlock(testCommandHelper, path, 2)));
+        Assert.Equal(data1, await ReadFile(testCommandHelper, path, "file1"));
+        Assert.Equal(data2, await ReadFile(testCommandHelper, path, "file2", 2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_CheckingPartitionOnly_Then_PartitionIsNotMovedAndFileSystemErrorsAreReturned(bool damage)
+    {
+        // arrange - disk with formatted partition
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateRdbDisk(testCommandHelper, path, 30.MB(), "DOS3", true, 10.MB());
+        var partitionBlock = await ReadPartitionBlock(testCommandHelper, path);
+
+        // arrange - overwrite root block in middle of partition
+        if (damage)
+        {
+            using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+            var stream = MediaHelper.GetStreamFromMedia(media);
+            stream.Seek(PartitionGeometry.GetStartOffset(partitionBlock) +
+                PartitionGeometry.GetSize(partitionBlock) / 2 - 64 * 1024, SeekOrigin.Begin);
+            await stream.WriteAsync(CreateFileData(128 * 1024));
+        }
+
+        // act - check partition
+        var result = await Move(testCommandHelper, path, 1, partitionBlock.LowCyl + 5, true);
+
+        // assert - partition isn't moved
+        Assert.Equal(!damage, result.IsSuccess);
+        Assert.Equal(partitionBlock.LowCyl, (await ReadPartitionBlock(testCommandHelper, path)).LowCyl);
     }
 
     [Fact]

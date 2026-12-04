@@ -17,6 +17,7 @@ namespace Hst.Imager.AvaloniaApp.ViewModels;
 public class MediaPartitionLayoutViewModel : ViewModelBase
 {
     private MediaInfo? _mediaInfo;
+    private MediaInfo? _readMedia;
     private List<DiskPartitionTable> _tables = [];
     private ObservableCollection<PartitionSegmentViewModel> _segments = [];
     private PartitionSegmentViewModel? _selectedSegment;
@@ -69,6 +70,21 @@ public class MediaPartitionLayoutViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _selectedSegment, value);
     }
 
+    /// <summary>
+    /// Partition tables of disk and PiStorm disks in its partitions.
+    /// </summary>
+    public IReadOnlyList<DiskPartitionTable> Tables => _tables;
+
+    /// <summary>
+    /// Media partition tables were last read from. Differs from media of media selection, while partition tables are
+    /// being read.
+    /// </summary>
+    public MediaInfo? ReadMedia
+    {
+        get => _readMedia;
+        private set => this.RaiseAndSetIfChanged(ref _readMedia, value);
+    }
+
     public long DiskSize => _mediaInfo?.DiskSize ?? 0;
 
     public bool HasDiskInfo => _mediaInfo?.DiskInfo != null;
@@ -115,5 +131,6 @@ public class MediaPartitionLayoutViewModel : ViewModelBase
         if (!ReferenceEquals(mediaInfo, Media.Media)) return;
 
         SetLayout(hasLayout ? mediaInfo : null, tables);
+        ReadMedia = mediaInfo;
     }
 }

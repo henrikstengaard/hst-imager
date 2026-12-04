@@ -80,6 +80,33 @@ public class GivenFsRecoveryCommand : RecoveryTestBase
         Assert.True(scanReport.IsValid, string.Join(Environment.NewLine, scanReport.Issues));
     }
 
+    [Theory]
+    [InlineData("mbr")]
+    [InlineData("gpt")]
+    public async Task When_ScanningPfs3FileSystemInPiStormRdb_Then_ReportIsValid(string partitionTable)
+    {
+        // arrange - create disk with pistorm rdb in partition 2
+        var mediaPath = $"pistorm_{Guid.NewGuid()}.img";
+        var testCommandHelper = new TestCommandHelper();
+        if (partitionTable == "gpt")
+        {
+            await PiStormRdbTestHelper.CreateGptPiStormRdbDisk(testCommandHelper, mediaPath);
+        }
+        else
+        {
+            await PiStormRdbTestHelper.CreatePiStormRdbDisk(testCommandHelper, mediaPath);
+        }
+
+        // act - scan file system in first partition of pistorm rdb
+        var (result, report) =
+            await ScanFileSystem(testCommandHelper, Path.Combine(mediaPath, partitionTable, "2", "rdb", "1"));
+
+        // assert - file system is valid
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.StartsWith("PFS3", report.TargetType);
+        Assert.True(report.IsValid, string.Join(Environment.NewLine, report.Issues));
+    }
+
     [Fact]
     public async Task When_ScanningValidPfs3FileSystem_Then_ReportIsValid()
     {

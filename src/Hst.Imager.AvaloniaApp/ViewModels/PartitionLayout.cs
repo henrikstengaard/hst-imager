@@ -6,6 +6,7 @@ using System.Linq;
 using Avalonia.Media;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Amiga.RigidDiskBlocks.Partitioning;
+using Hst.Core;
 using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.RdbCommands;
@@ -328,6 +329,7 @@ public class PartitionEntryViewModel : ReactiveObject
     private string _deviceName = string.Empty;
     private bool _bootable;
     private bool _formatRequested;
+    private bool _isCut;
     private int _clusterSize = ClusterSizeOptions.Auto;
     private List<PartitionTypeOption> _partitionTypeOptions;
     private RdbPropertiesText _rdb = RdbPropertiesText.From(RdbPartitionProperties.Default);
@@ -371,6 +373,30 @@ public class PartitionEntryViewModel : ReactiveObject
     public bool IsResized => ResizableSize.HasValue && _size != ResizableSize;
     public bool IsExpanded => IsResized && _size > ResizableSize;
     public bool IsShrunk => IsResized && _size < ResizableSize;
+
+    /// <summary>
+    /// Start on disk of existing partition, which can be moved including its data. Null, if partition can't be moved.
+    /// </summary>
+    public long? MovableStart { get; init; }
+
+    /// <summary>
+    /// New partitions and existing partitions, which aren't formatted, can be moved.
+    /// </summary>
+    public bool CanMove => IsNew || (MovableStart.HasValue && !_formatRequested);
+
+    /// <summary>
+    /// Existing partition is moved from its start on disk.
+    /// </summary>
+    public bool IsMoved => MovableStart.HasValue && _start != MovableStart;
+
+    /// <summary>
+    /// Partition is cut and is moved, when it's pasted in unallocated space.
+    /// </summary>
+    public bool IsCut
+    {
+        get => _isCut;
+        set => this.RaiseAndSetIfChanged(ref _isCut, value);
+    }
 
     /// <summary>
     /// Min size existing partition can be resized to, which depends on files in it. Null, until it's calculated.
@@ -676,6 +702,8 @@ public class PartitionEntryViewModel : ReactiveObject
         set
         {
             this.RaiseAndSetIfChanged(ref _formatRequested, value);
+            if (value)
+                IsCut = false;
             if (value && string.IsNullOrWhiteSpace(_label))
                 Label = "Empty";
             this.RaisePropertyChanged(nameof(CanEditFileSystem));
@@ -684,6 +712,7 @@ public class PartitionEntryViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(CanEditRdbFileSystemProperties));
             this.RaisePropertyChanged(nameof(ShowClusterSize));
             this.RaisePropertyChanged(nameof(CanResize));
+            this.RaisePropertyChanged(nameof(CanMove));
 
             // file system properties of existing partition can only be changed, when it's formatted
             if (!value && ExistingRdbProperties is { } existing)
@@ -1149,8 +1178,12 @@ public class PartitionSegmentViewModel
         Flags = partition.Bootable ? layout.IsRdb ? "bootable" : "active" : string.Empty;
         (Status, StatusIcon) = partition switch
         {
+            { IsCut: true } => ("Cut", "fa-scissors"),
             { IsNew: true } => ("New", "fa-circle-plus"),
             { FormatRequested: true } => ("Format", "fa-broom"),
+            { IsMoved: true } => (partition.IsResized
+                ? partition.IsExpanded ? "Move, expand" : "Move, shrink"
+                : "Move", "fa-right-left"),
             { IsResized: true } => (partition.IsExpanded ? "Expand" : "Shrink", "fa-arrows-left-right-to-line"),
             _ => (string.Empty, string.Empty)
         };
@@ -1236,12 +1269,23 @@ public class PartitionSegmentViewModel
     public string StatusIcon { get; } = string.Empty;
 
     public bool HasStatus => !string.IsNullOrEmpty(StatusIcon);
+
+    /// <summary>
+    /// Tooltip for pasting cut partition in unallocated space, which shows why it can't be pasted.
+    /// </summary>
+    public static string GetPasteHint(PartitionEntryViewModel partition, PartitionSegmentViewModel segment) =>
+        segment.Layout.CanMoveTo(partition, segment)
+            ? "Paste cut partition, which moves it to this unallocated space"
+            : !segment.Layout.Partitions.Contains(partition)
+                ? "Partition can only be moved within its own partition table"
+                : $"Unallocated space of {MediaOptions.FormatBytes(partition.Size)} is required to move cut partition";
 }
 
 /// <summary>
 /// Editable layout of partitions in a partition table. New partitions are aligned to 1MB for master boot record
-/// and guid partition table and to cylinders for rigid disk block. Existing partitions can be deleted or formatted,
-/// but not moved. End of existing rigid disk block partitions can be changed, if their file system can be resized.
+/// and guid partition table and to cylinders for rigid disk block. Existing partitions can be deleted or formatted
+/// and existing rigid disk block partitions can be moved. End of existing rigid disk block partitions can be changed, if
+/// their file system can be resized.
 /// </summary>
 public class PartitionLayout
 {
@@ -1316,7 +1360,8 @@ public class PartitionLayout
     /// Layout has changes to apply.
     /// </summary>
     public bool HasChanges => IsInitialize || IsRdbResized || _deletedPartitions.Count > 0 ||
-                              _partitions.Any(x => x.IsNew || x.FormatRequested || x.IsResized || x.HasRdbChanges) ||
+                              _partitions.Any(x => x.IsNew || x.FormatRequested || x.IsMoved || x.IsResized ||
+                                                   x.HasRdbChanges) ||
                               HasFileSystemChanges;
 
     /// <summary>
@@ -1697,6 +1742,9 @@ public class PartitionLayout
                 UsedSize = GetUsedSize(part),
                 ResizableSize = partitionBlock != null && IsResizable(partitionBlock, layout.Alignment)
                     ? part.EndOffset - part.StartOffset + 1
+                    : null,
+                MovableStart = partitionBlock != null && IsAlignedToCylinders(partitionBlock, layout.Alignment)
+                    ? part.StartOffset
                     : null
             };
             entry.SetRange(part.StartOffset, part.EndOffset - part.StartOffset + 1);
@@ -1712,11 +1760,15 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Partitions using another geometry than rigid disk block aren't aligned to its cylinders and can't be resized.
+    /// Partitions using another geometry than rigid disk block aren't aligned to its cylinders and can't be moved or
+    /// resized.
     /// </summary>
+    private static bool IsAlignedToCylinders(PartitionBlock partitionBlock, long cylinderSize) =>
+        PartitionGeometry.GetCylinderSize(partitionBlock) == cylinderSize;
+
     private static bool IsResizable(PartitionBlock partitionBlock, long cylinderSize) =>
         RdbPartitionFileSystemHelper.IsSupported(partitionBlock.DosType) &&
-        PartitionGeometry.GetCylinderSize(partitionBlock) == cylinderSize;
+        IsAlignedToCylinders(partitionBlock, cylinderSize);
 
     private static RdbPartitionProperties GetRdbProperties(PartitionBlock partitionBlock) => new(
         partitionBlock.NumBuffer, partitionBlock.MaxTransfer, partitionBlock.Mask, partitionBlock.BootPriority,
@@ -1854,7 +1906,37 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Get bounds a partition can be resized or moved within, which is the space between previous and next partition
+    /// Get gaps between other partitions and areas reserved by other partition tables with room for partition. Space
+    /// used by partition itself is part of a gap. Start is the range of aligned starts partition fits at.
+    /// </summary>
+    private List<(long Start, long End, long MinStart, long MaxStart)> GetGaps(PartitionEntryViewModel partition)
+    {
+        var gaps = new List<(long Start, long End, long MinStart, long MaxStart)>();
+
+        void AddGap(long start, long end)
+        {
+            var minStart = AlignUp(start);
+            var maxStart = AlignDown(end - partition.Size);
+            if (end - partition.Size >= minStart)
+                gaps.Add((start, end, minStart, maxStart));
+        }
+
+        var position = UsableStart;
+        foreach (var (start, end) in _partitions.Where(x => !ReferenceEquals(x, partition))
+                     .Select(x => (x.Start, x.End))
+                     .Concat(_reservedAreas.Select(x => (x.Start, End: x.Start + x.Size)))
+                     .OrderBy(x => x.Start))
+        {
+            AddGap(position, Math.Min(start, UsableEnd));
+            position = Math.Max(position, end);
+        }
+
+        AddGap(position, UsableEnd);
+        return gaps;
+    }
+
+    /// <summary>
+    /// Get bounds a partition can be resized within, which is the space between previous and next partition
     /// or area reserved by another partition table.
     /// </summary>
     public (long Lower, long Upper) GetBounds(PartitionEntryViewModel partition)
@@ -2033,8 +2115,8 @@ public class PartitionLayout
             return;
 
         partition.PropertyChanged -= OnPartitionPropertyChanged;
-        if (partition.ResizableSize is { } size)
-            partition.SetRange(partition.Start, size);
+        partition.IsCut = false;
+        partition.SetRange(partition.MovableStart ?? partition.Start, partition.ResizableSize ?? partition.Size);
         if (partition.IsExisting)
             _deletedPartitions.Add(partition);
         OnChanged();
@@ -2111,18 +2193,57 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Move new partition keeping its size.
+    /// Move partition keeping its size to position nearest to start with room for it. Partition is moved over other
+    /// partitions, when there's room for it on the other side of them.
     /// </summary>
     public void Move(PartitionEntryViewModel partition, long start)
     {
-        if (!partition.IsNew) return;
-        var (lower, upper) = GetBounds(partition);
-        var minStart = AlignUp(lower);
-        var maxStart = AlignDown(upper - partition.Size);
-        if (maxStart < minStart) return;
-        var newStart = Math.Clamp(AlignNearest(start), minStart, maxStart);
-        SetRange(partition, newStart, partition.Size);
+        if (!partition.CanMove) return;
+        var starts = GetGaps(partition)
+            .Select(x => Math.Clamp(AlignNearest(start), x.MinStart, x.MaxStart))
+            .OrderBy(x => Math.Abs(x - start))
+            .ThenBy(x => Math.Abs(x - partition.Start))
+            .ToList();
+        if (starts.Count > 0)
+            SetRange(partition, starts[0], partition.Size);
     }
+
+    /// <summary>
+    /// Partition can be moved to unallocated space, if it has room for partition. Space used by partition itself is
+    /// included, when unallocated space is next to it.
+    /// </summary>
+    public bool CanMoveTo(PartitionEntryViewModel partition, PartitionSegmentViewModel? segment) =>
+        GetMoveStart(partition, segment) != null;
+
+    /// <summary>
+    /// Move partition to start of unallocated space keeping its size.
+    /// </summary>
+    public void MoveTo(PartitionEntryViewModel partition, PartitionSegmentViewModel segment)
+    {
+        if (GetMoveStart(partition, segment) is { } start)
+            SetRange(partition, start, partition.Size);
+    }
+
+    private long? GetMoveStart(PartitionEntryViewModel partition, PartitionSegmentViewModel? segment)
+    {
+        if (segment is not { IsUnallocated: true } || !ReferenceEquals(segment.Layout, this) ||
+            !partition.CanMove || !_partitions.Contains(partition))
+            return null;
+
+        return GetGaps(partition)
+            .Where(x => segment.Start >= x.Start && segment.End <= x.End)
+            .Select(x => (long?)Math.Clamp(AlignUp(segment.Start), x.MinStart, x.MaxStart))
+            .FirstOrDefault(x => x != partition.Start);
+    }
+
+    /// <summary>
+    /// Plan moves of existing partitions in order they can be executed, which is after partitions are deleted and
+    /// shrunk and before they are expanded. Rigid disk block is expanded before and shrunk after moving partitions.
+    /// </summary>
+    public Result<IReadOnlyList<RdbPartitionMove>> PlanMoves() => RdbPartitionMovePlanner.Plan(
+        _partitions.Where(x => x.IsExisting).Select(x => new RdbPartitionPosition(x.Number ?? 0,
+            x.MovableStart ?? x.Start, x.Start, Math.Min(x.Size, x.ResizableSize ?? x.Size))),
+        UsableStart, Math.Min(DiskSize, Math.Max(UsableEnd, OriginalUsableEnd)), Alignment);
 
     /// <summary>
     /// Set size of new partition or existing partition, which can be resized, keeping its start, limited by free space
@@ -2137,14 +2258,15 @@ public class PartitionLayout
     }
 
     /// <summary>
-    /// Set free space preceding new partition moving it, keeping its size if possible.
+    /// Set free space preceding partition moving it. Size of new partitions is kept if possible and size of existing
+    /// partitions is always kept.
     /// </summary>
     public void SetFreeSpacePreceding(PartitionEntryViewModel partition, long freeSpace)
     {
-        if (!partition.IsNew) return;
+        if (!partition.CanMove) return;
         var (lower, upper) = GetBounds(partition);
         var minStart = AlignUp(lower);
-        var maxStart = AlignDown(upper - MinPartitionSize);
+        var maxStart = AlignDown(upper - (partition.IsNew ? MinPartitionSize : partition.Size));
         if (maxStart < minStart) return;
         var newStart = Math.Clamp(AlignNearest(lower + Math.Max(0, freeSpace)), minStart, maxStart);
         var newEnd = Math.Min(newStart + partition.Size, upper);
@@ -2197,6 +2319,7 @@ public class PartitionLayout
         RdbBlockLo = RdbBlockLo,
         RdbSize = RdbSize,
         ResizeRdbSize = IsRdbResized ? UsableEnd : null,
+        IsRdbShrunk = IsRdbShrunk,
         DiskSize = DiskSize,
         CylinderSize = IsRdb ? Alignment : 512,
         DeletePartitionNumbers = _deletedPartitions
@@ -2207,6 +2330,9 @@ public class PartitionLayout
         AddPartitions = _partitions.Where(x => x.IsNew || x.RequiresTypeChange).Select(ToPlannedPartition).ToList(),
         FormatPartitions = _partitions.Where(x => x.IsExisting && x.FormatRequested && !x.RequiresTypeChange)
             .Select(ToPlannedPartition).ToList(),
+        MovePartitions = (PlanMoves().Value ?? [])
+            .Select(x => new PlannedPartitionMove { Number = x.Number, StartOffset = x.StartOffset })
+            .ToList(),
         ResizePartitions = _partitions.Where(x => x is { IsResized: true, Number: not null })
             .Select(x => new PlannedPartitionResize
             {
@@ -2494,6 +2620,11 @@ public record DiskPartitionTable(PartitionLayout Layout, string Path)
     /// Layout of master boot record or guid partition table container partition is in.
     /// </summary>
     public PartitionLayout? ContainerLayout { get; init; }
+
+    /// <summary>
+    /// Rigid disk block read from container partition. Null for disk.
+    /// </summary>
+    public RigidDiskBlock? ContainerRigidDiskBlock { get; init; }
 
     /// <summary>
     /// Partition table is for the whole disk, not a part of it like a PiStorm disk.

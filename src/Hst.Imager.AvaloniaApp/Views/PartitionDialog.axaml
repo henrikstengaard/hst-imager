@@ -238,15 +238,15 @@
               IsChecked="{Binding SelectedPartition.Bootable, FallbackValue=False}"
               IsEnabled="{Binding SelectedPartition.CanEditActive, FallbackValue=False}" />
 
-    <!-- Size of new partition or existing partition, which can be resized -->
-    <StackPanel Spacing="4" IsVisible="{Binding CanEditSize}">
+    <!-- Position and size of new partition or existing partition, which can be moved or resized -->
+    <StackPanel Spacing="4" IsVisible="{Binding CanEditRange}">
       <Grid ColumnDefinitions="*,*,*,Auto" RowDefinitions="Auto,Auto">
         <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="5" Margin="0,0,0,4">
           <ia:Icon Value="fa-arrow-left" Classes="field-icon" />
           <TextBlock Classes="field-label" Text="Free space preceding" />
         </StackPanel>
         <TextBox Grid.Row="1" Grid.Column="0" Classes="commit-on-enter"
-                 IsEnabled="{Binding IsNewPartitionSelected}"
+                 IsEnabled="{Binding CanEditPosition}"
                  Text="{Binding EditorFreeSpacePreceding, UpdateSourceTrigger=LostFocus}" />
 
         <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="8,0,0,4">
@@ -254,6 +254,7 @@
           <TextBlock Classes="field-label" Text="Size" />
         </StackPanel>
         <TextBox Grid.Row="1" Grid.Column="1" Margin="8,0,0,0" Classes="commit-on-enter"
+                 IsEnabled="{Binding CanEditSize}"
                  Text="{Binding EditorSize, UpdateSourceTrigger=LostFocus}" />
 
         <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="8,0,0,4">
@@ -261,6 +262,7 @@
           <TextBlock Classes="field-label" Text="Free space following" />
         </StackPanel>
         <TextBox Grid.Row="1" Grid.Column="2" Margin="8,0,0,0" Classes="commit-on-enter"
+                 IsEnabled="{Binding CanEditSize}"
                  Text="{Binding EditorFreeSpaceFollowing, UpdateSourceTrigger=LostFocus}" />
 
         <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="5" Margin="8,0,0,4">
