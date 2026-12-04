@@ -7,9 +7,61 @@ on:
         description: 'Only build artifacts, skip creating draft release'
         type: boolean
         default: false
+      build_package:
+        description: 'Build package, builds and publishes Hst.Imager.Core NuGet package'
+        type: boolean
+        default: false
+      build_release:
+        description: 'Build release, builds console and gui apps and creates draft release'
+        type: boolean
+        default: true
 
 jobs:
+  build-package:
+    if: inputs.build_package
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # required for nuget trusted publishing
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+
+      # package version is set from git commit count in Directory.Build.targets
+      - name: Pack
+        run: dotnet pack ./src/Hst.Imager.Core/Hst.Imager.Core.csproj --configuration Release --output ./artifacts -p:PackageProjectUrl=https://github.com/${{ github.repository }} -p:RepositoryUrl=https://github.com/${{ github.repository }}
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: hst-imager.core.nupkg
+          path: ./artifacts/*.nupkg
+          retention-days: 3
+
+      - name: NuGet login
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push
+        run: |
+          dotnet nuget add source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --name github --username ${{ github.repository_owner }} --password ${{ github.token }} --store-password-in-clear-text
+          dotnet nuget push ./artifacts/*.nupkg --source "github" --skip-duplicate --api-key ${{ secrets.GITHUB_TOKEN }}
+          dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --skip-duplicate --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
   build-console:
+    if: inputs.build_release
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -236,6 +288,7 @@ jobs:
         if: always() && env.MACOS_KEYCHAIN != ''
 
   build-gui:
+    if: inputs.build_release
     runs-on: ${{ matrix.os }}
     # id token is used by azure login for code signing windows gui app
     permissions:
@@ -648,8 +701,8 @@ jobs:
 
   publish:
     needs: [build-console, sign-console, sign-console-macos, build-gui]
-    # skip draft release, when only building artifacts. runs when sign console jobs are skipped, but not when any job failed
-    if: ${{ !inputs.artifacts_only && !cancelled() && !contains(needs.*.result, 'failure') }}
+    # skip draft release, when not building release or only building artifacts. runs when sign console jobs are skipped, but not when any job failed
+    if: ${{ inputs.build_release && !inputs.artifacts_only && !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: windows-latest
     # id token, attestations and artifact metadata are used by build provenance attestation of release artifacts
     permissions:

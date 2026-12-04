@@ -1,5 +1,21 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+    <PropertyGroup>
+      <IsPackable>true</IsPackable>
+      <Description>Hst Imager Core is a library for reading, writing, partitioning and copying files to and from disk images and physical drives with focus on Amiga disks.</Description>
+      <PackageTags>Hst;Imager;Amiga;RDB;ADF;HDF;FFS;PFS3;SFS;LHA;ISO9660</PackageTags>
+      <PackageLicenseExpression>MIT</PackageLicenseExpression>
+      <PackageReadmeFile>readme.md</PackageReadmeFile>
+      <PackageIcon>hst-imager-192x192.png</PackageIcon>
+      <RepositoryType>git</RepositoryType>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <None Include="readme.md" Pack="true" PackagePath="\" />
+      <None Include="..\..\license.txt" Pack="true" PackagePath="\" Visible="false" />
+      <None Include="..\icon\hst-imager-192x192.png" Pack="true" PackagePath="\" Visible="false" />
+    </ItemGroup>
+
     <ItemGroup>
       <PackageReference Include="Hst.Amiga" Version="1.0.297" />
       <PackageReference Include="hst.compression" Version="1.0.104" />
