@@ -62,6 +62,11 @@ public class PartitionPlan
     /// </summary>
     public long? ResizeRdbSize { get; set; }
 
+    /// <summary>
+    /// Rigid disk block is shrunk, when it's resized. It's shrunk after and expanded before partitions are moved.
+    /// </summary>
+    public bool IsRdbShrunk { get; set; }
+
     public long DiskSize { get; set; }
 
     /// <summary>
@@ -88,6 +93,12 @@ public class PartitionPlan
     /// Existing rigid disk block partitions to update properties of, e.g. device name, buffers or max transfer.
     /// </summary>
     public List<PlannedPartitionUpdate> UpdatePartitions { get; set; } = [];
+
+    /// <summary>
+    /// Moves of existing rigid disk block partitions in order they are executed, after partitions are shrunk and before
+    /// they are expanded. Partitions blocking each other are moved more than once.
+    /// </summary>
+    public List<PlannedPartitionMove> MovePartitions { get; set; } = [];
 
     /// <summary>
     /// Existing rigid disk block partitions to resize including their file system. Partitions are shrunk before and
@@ -129,6 +140,7 @@ public class PartitionPlan
 
     public bool HasChanges => Initialize || ResizeRdbSize.HasValue || DeletePartitionNumbers.Count > 0 || AddPartitions.Count > 0 ||
                               FormatPartitions.Count > 0 || UpdatePartitions.Count > 0 || ResizePartitions.Count > 0 ||
+                              MovePartitions.Count > 0 ||
                               UpdateFileSystems.Count > 0 ||
                               DeleteFileSystemNumbers.Count > 0 || AddFileSystems.Count > 0;
 }
@@ -258,6 +270,22 @@ public class PlannedPartition
     /// Properties of new rigid disk block partitions, e.g. buffers, max transfer and file system block size.
     /// </summary>
     public RdbPartitionProperties RdbProperties { get; set; } = RdbPartitionProperties.Default;
+}
+
+/// <summary>
+/// Move of existing rigid disk block partition keeping its size.
+/// </summary>
+public class PlannedPartitionMove
+{
+    /// <summary>
+    /// Number of partition before partitions are deleted.
+    /// </summary>
+    public int Number { get; set; }
+
+    /// <summary>
+    /// New start offset in bytes.
+    /// </summary>
+    public long StartOffset { get; set; }
 }
 
 /// <summary>

@@ -60,6 +60,14 @@
                     ToolTip.Tip="{Binding ClonePartitionHint}">
               <ia:Icon Value="fa-clone" />
             </Button>
+            <Button Classes="icon" Command="{Binding CutPartitionCommand}"
+                    ToolTip.Tip="{Binding CutPartitionHint}">
+              <ia:Icon Value="fa-scissors" />
+            </Button>
+            <Button Classes="icon" Command="{Binding PastePartitionCommand}"
+                    ToolTip.Tip="{Binding PastePartitionHint}">
+              <ia:Icon Value="fa-paste" />
+            </Button>
             <Button Classes="icon" Command="{Binding DeletePartitionCommand}"
                     ToolTip.Tip="Delete selected partition">
               <ia:Icon Value="fa-trash-can" />
@@ -93,9 +101,10 @@
                                        Segments="{Binding Segments}"
                                        SelectedSegment="{Binding SelectedSegment}"
                                        AddPartitionCommand="{Binding AddPartitionToCommand}"
+                                       PastePartitionCommand="{Binding PastePartitionToCommand}"
                                        EditPartitionCommand="{Binding EditPartitionCommand}" />
           <TextBlock Classes="field-help" TextWrapping="Wrap"
-                     Text="Click a partition to select it and double click it to edit it or click unallocated space to add a partition. Drag handles at edges of partitions to resize them and drag new partitions to move them. Existing Rigid Disk Block partitions with a supported file system have a handle at their right edge." />
+                     Text="Click a partition to select it and double click it to edit it or click unallocated space to add a partition. Drag handles at edges of partitions to resize them. Existing Rigid Disk Block partitions with a supported file system have a handle at their right edge. Drag new partitions and existing Rigid Disk Block partitions to move them or cut them and paste them in unallocated space. Partitions can be moved over other partitions, if there's room for them on the other side." />
 
           <!-- List view -->
           <DataGrid x:Name="PartitionsGrid" ItemsSource="{Binding Segments}"

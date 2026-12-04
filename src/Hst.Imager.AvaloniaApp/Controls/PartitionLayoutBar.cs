@@ -15,9 +15,12 @@ namespace Hst.Imager.AvaloniaApp.Controls;
 
 /// <summary>
 /// Visual view of partition layout similar to gparted, showing partitions and unallocated space proportional to
-/// their size. Segments are selected by clicking. New partitions are resized by dragging their edges and moved by
-/// dragging them. Existing partitions, which can be resized, are resized by dragging their right edge. Edges, which can
-/// be dragged, have a handle, which is highlighted when hovered.
+/// their size. Segments are selected by clicking. New partitions are resized by dragging their edges. Existing
+/// partitions, which can be resized, are resized by dragging their right edge. Edges, which can be dragged, have a
+/// handle, which is highlighted when hovered. New partitions and existing partitions, which can be moved, are moved by
+/// dragging them, also over other partitions to unallocated space on the other side of them. Partitions can't be
+/// dragged, when bar is read only without an edit command.
+/// When a partition is cut, clicking unallocated space pastes it instead of adding a partition.
 /// Hovering unallocated space shows an add icon and clicking it adds a partition. Hovering first third of unallocated
 /// space adds a partition in first third, last third adds a partition in last third and center adds a
 /// partition in all unallocated space. Add icon is disabled, when partition table has max partitions.
@@ -59,9 +62,15 @@ public class PartitionLayoutBar : Control
     public static readonly StyledProperty<ICommand?> EditPartitionCommandProperty =
         AvaloniaProperty.Register<PartitionLayoutBar, ICommand?>(nameof(EditPartitionCommand));
 
+    public static readonly StyledProperty<ICommand?> PastePartitionCommandProperty =
+        AvaloniaProperty.Register<PartitionLayoutBar, ICommand?>(nameof(PastePartitionCommand));
+
     private static readonly Dictionary<(string Icon, double Size), Geometry?> IconGeometries = new();
 
     private DragState? _drag;
+
+    // distance partition is dragged, which differs from its position when there isn't room for it
+    private double _dragDistance;
 
     // start offset of hovered unallocated space, as segments are rebuilt when layout changes
     private long? _hoverStart;
@@ -122,15 +131,40 @@ public class PartitionLayoutBar : Control
     }
 
     /// <summary>
+    /// Command executed with unallocated space segment clicked, when a partition is cut.
+    /// </summary>
+    public ICommand? PastePartitionCommand
+    {
+        get => GetValue(PastePartitionCommandProperty);
+        set => SetValue(PastePartitionCommandProperty, value);
+    }
+
+    private bool IsReadOnly => EditPartitionCommand == null;
+
+    private PartitionSegmentViewModel? CutSegment => PastePartitionCommand == null
+        ? null
+        : Segments?.FirstOrDefault(x => x.Partition is { IsCut: true });
+
+    private static bool CanPaste(PartitionSegmentViewModel cut, PartitionSegmentViewModel segment) =>
+        segment.Layout.CanMoveTo(cut.Partition!, segment);
+
+    /// <summary>
     /// Unallocated space shows add icon, when it has room for a partition. Add icon is disabled, when partition table
     /// has max partitions.
     /// </summary>
     private bool ShowsAdd(PartitionSegmentViewModel? segment) =>
         segment != null && AddPartitionCommand != null && segment.Layout.HasRoomFor(segment);
 
+    /// <summary>
+    /// Unallocated space shows paste icon instead of add icon, when a partition is cut. Paste icon is disabled, when
+    /// partition can't be moved to unallocated space.
+    /// </summary>
+    private bool ShowsAction(PartitionSegmentViewModel? segment) =>
+        segment is { IsUnallocated: true, Layout.HasPartitionTable: true } && CutSegment != null || ShowsAdd(segment);
+
     private PartitionSegmentViewModel? HoveredSegment => _hoverStart == null
         ? null
-        : Segments?.FirstOrDefault(x => x.IsUnallocated && x.DiskStart == _hoverStart && ShowsAdd(x));
+        : Segments?.FirstOrDefault(x => x.IsUnallocated && x.DiskStart == _hoverStart && ShowsAction(x));
 
     /// <summary>
     /// Get placement of partition added by position in unallocated space. First and last third of unallocated space
@@ -138,6 +172,9 @@ public class PartitionLayoutBar : Control
     /// </summary>
     private AddPartitionPlacement GetPlacement(PartitionSegmentViewModel segment, double x)
     {
+        if (CutSegment != null)
+            return AddPartitionPlacement.All;
+
         var rect = GetSegmentRect(segment);
         var fraction = rect.Width <= 0 ? 0.5 : (x - rect.Left) / rect.Width;
         var placement = fraction < 1.0 / 3
@@ -212,8 +249,9 @@ public class PartitionLayoutBar : Control
     /// <summary>
     /// Both edges of new partitions and right edge of existing partitions, which can be resized, can be dragged.
     /// </summary>
-    private static bool CanDragEdge(PartitionSegmentViewModel segment, DragMode mode) => segment.Partition switch
+    private bool CanDragEdge(PartitionSegmentViewModel segment, DragMode mode) => segment.Partition switch
     {
+        _ when IsReadOnly => false,
         { IsNew: true } => mode is DragMode.Start or DragMode.End,
         { CanResize: true } => mode == DragMode.End,
         _ => false
@@ -292,16 +330,21 @@ public class PartitionLayoutBar : Control
 
             foreach (var mode in new[] { DragMode.Start, DragMode.End }.Where(x => CanDragEdge(segment, x)))
                 DrawHandle(context, segment, mode, inner, handleWidth, colorBrush, selectedBrush);
+
+            // cut partitions are dimmed, until they are pasted
+            if (segment.Partition is { IsCut: true })
+                context.FillRectangle(new SolidColorBrush(((ISolidColorBrush)panelBrush).Color, 0.6), rect);
         }
 
         // hovered unallocated space shows add icon
         var hovered = HoveredSegment;
         if (hovered != null)
         {
-            var accentBrush = hovered.Layout.CanAddPartition
+            var cut = CutSegment;
+            var accentBrush = (cut != null ? CanPaste(cut, hovered) : hovered.Layout.CanAddPartition)
                 ? selectedBrush
                 : GetBrush("AppMutedForegroundBrush", Brushes.Gray);
-            DrawAddOverlay(context, hovered, GetSegmentRect(hovered), accentBrush, panelBrush, textBrush);
+            DrawActionOverlay(context, hovered, cut, GetSegmentRect(hovered), accentBrush, panelBrush, textBrush);
         }
 
         // selected segment is drawn last, so it's on top of neighbours
@@ -311,6 +354,8 @@ public class PartitionLayoutBar : Control
             var rect = GetSegmentRect(selected);
             context.DrawRectangle(new Pen(selectedBrush, 3), rect.Deflate(1.5));
         }
+
+        DrawDragOutline(context, segments, selectedBrush);
 
         context.DrawRectangle(new Pen(dividerBrush, 1), bounds.Deflate(0.5));
     }
@@ -345,6 +390,23 @@ public class PartitionLayoutBar : Control
         context.DrawRectangle(isHovered ? Brushes.White : brush, null,
             new RoundedRect(new Rect(x - GripWidth / 2, inner.Center.Y - gripHeight / 2, GripWidth, gripHeight),
                 GripWidth / 2));
+    }
+
+    /// <summary>
+    /// Draw dashed outline of partition where it's dragged to, which is visible while partition is dragged over other
+    /// partitions until there's room for it.
+    /// </summary>
+    private void DrawDragOutline(DrawingContext context, IEnumerable<PartitionSegmentViewModel> segments, IBrush brush)
+    {
+        if (_drag is not { Mode: DragMode.Move } drag || _dragDistance == 0 ||
+            segments.FirstOrDefault(x => ReferenceEquals(x.Partition, drag.Partition)) is not { } segment)
+            return;
+
+        var rect = GetSegmentRect(segment);
+        var x = ToX(segment.DiskStart - segment.Start + drag.OriginalStart) + _dragDistance;
+        x = Math.Clamp(x, 0, Math.Max(0, Bounds.Width - rect.Width));
+        context.DrawRectangle(new Pen(brush, 2, new DashStyle([3, 2], 0)),
+            new Rect(x, rect.Y, rect.Width, rect.Height).Deflate(1));
     }
 
     private void DrawSegmentText(DrawingContext context, PartitionSegmentViewModel segment, Rect rect,
@@ -458,10 +520,11 @@ public class PartitionLayoutBar : Control
     }
 
     /// <summary>
-    /// Draw add icon in hovered placement of unallocated space. Disabled add icon shows max partitions.
+    /// Draw add icon in hovered placement of unallocated space or paste icon, when a partition is cut. Disabled add
+    /// icon shows max partitions.
     /// </summary>
-    private void DrawAddOverlay(DrawingContext context, PartitionSegmentViewModel segment, Rect rect,
-        IBrush accentBrush, IBrush panelBrush, IBrush textBrush)
+    private void DrawActionOverlay(DrawingContext context, PartitionSegmentViewModel segment,
+        PartitionSegmentViewModel? cut, Rect rect, IBrush accentBrush, IBrush panelBrush, IBrush textBrush)
     {
         var inner = GetPlacementRect(rect.Deflate(BorderWidth), _hoverPlacement);
         if (inner.Width <= 0 || inner.Height <= 0)
@@ -472,9 +535,13 @@ public class PartitionLayoutBar : Control
 
         // longest label fitting in placement is shown
         var layout = segment.Layout;
-        var labels = layout.CanAddPartition
-            ? new[] { "Add partition", "Add" }
-            : new[] { $"Max {layout.MaxPartitions} partitions", "Max" };
+        var labels = cut != null
+            ? CanPaste(cut, segment)
+                ? new[] { $"Paste {cut.Name}", "Paste" }
+                : new[] { "Can't paste here" }
+            : layout.CanAddPartition
+                ? new[] { "Add partition", "Add" }
+                : new[] { $"Max {layout.MaxPartitions} partitions", "Max" };
         var label = labels
             .Select(x => CreateText(x, new Typeface(FontFamily.Default), 11, FontWeight.SemiBold, textBrush))
             .FirstOrDefault(x => inner.Width >= x.Width + 8);
@@ -487,9 +554,18 @@ public class PartitionLayoutBar : Control
         using (context.PushClip(inner))
         {
             context.DrawEllipse(accentBrush, null, center, radius, radius);
-            var plusPen = new Pen(Brushes.White, 2);
-            context.DrawLine(plusPen, center + new Point(-4.5, 0), center + new Point(4.5, 0));
-            context.DrawLine(plusPen, center + new Point(0, -4.5), center + new Point(0, 4.5));
+            if (cut == null)
+            {
+                var plusPen = new Pen(Brushes.White, 2);
+                context.DrawLine(plusPen, center + new Point(-4.5, 0), center + new Point(4.5, 0));
+                context.DrawLine(plusPen, center + new Point(0, -4.5), center + new Point(0, 4.5));
+            }
+            else if (GetIconGeometry("fa-paste", 10) is { } pasteIcon)
+            {
+                using (context.PushTransform(Matrix.CreateTranslation(center - new Point(5, 5))))
+                    context.DrawGeometry(Brushes.White, null, pasteIcon);
+            }
+
             context.DrawRectangle(pen, inner.Deflate(1));
 
             if (label != null)
@@ -569,7 +645,7 @@ public class PartitionLayoutBar : Control
         foreach (var segment in segments)
         {
             if (GetSegmentRect(segment).Contains(point))
-                return (segment, segment.Partition is { IsNew: true } ? DragMode.Move : null);
+                return (segment, !IsReadOnly && segment.Partition is { CanMove: true } ? DragMode.Move : null);
         }
 
         return (null, null);
@@ -598,6 +674,19 @@ public class PartitionLayoutBar : Control
             return;
         }
 
+        if (segment.IsUnallocated && CutSegment is { } cut)
+        {
+            // disabled paste icon only selects unallocated space
+            if (CanPaste(cut, segment) && PastePartitionCommand!.CanExecute(segment))
+            {
+                PastePartitionCommand.Execute(segment);
+                SetHover(null, AddPartitionPlacement.All);
+            }
+
+            e.Handled = true;
+            return;
+        }
+
         if (ShowsAdd(segment))
         {
             // disabled add icon only selects unallocated space
@@ -616,6 +705,7 @@ public class PartitionLayoutBar : Control
         {
             _drag = new DragState(segment.Layout, segment.Partition, mode.Value, point.Position.X,
                 segment.Partition.Start, segment.Partition.End);
+            _dragDistance = 0;
             e.Pointer.Capture(this);
         }
 
@@ -630,27 +720,36 @@ public class PartitionLayoutBar : Control
         if (_drag == null)
         {
             var (segment, mode) = HitTest(position);
-            var showsAdd = mode == null && ShowsAdd(segment);
-            var placement = showsAdd ? GetPlacement(segment!, position.X) : AddPartitionPlacement.All;
-            SetHover(showsAdd ? segment!.DiskStart : null, placement);
+            var showsAction = mode == null && ShowsAction(segment);
+            var placement = showsAction ? GetPlacement(segment!, position.X) : AddPartitionPlacement.All;
+            var cut = showsAction ? CutSegment : null;
+            var isActionEnabled = showsAction &&
+                                  (cut != null ? CanPaste(cut, segment!) : segment!.Layout.CanAddPartition);
+            SetHover(showsAction ? segment!.DiskStart : null, placement);
             SetHoverEdge(mode is DragMode.Start or DragMode.End ? (segment!.Partition!, mode.Value) : null);
             Cursor = mode switch
             {
                 DragMode.Start or DragMode.End => new Cursor(StandardCursorType.SizeWestEast),
                 DragMode.Move => new Cursor(StandardCursorType.SizeAll),
-                _ => showsAdd && segment!.Layout.CanAddPartition ? new Cursor(StandardCursorType.Hand) : Cursor.Default
+                _ => isActionEnabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default
             };
-            ToolTip.SetTip(this, showsAdd
-                ? GetAddTooltip(segment!, placement)
+            ToolTip.SetTip(this, showsAction
+                ? cut != null
+                    ? PartitionSegmentViewModel.GetPasteHint(cut.Partition!, segment!)
+                    : GetAddTooltip(segment!, placement)
                 : _hoverEdge != null
                     ? "Drag to resize partition"
                     : null);
             return;
         }
 
-        // ignore small movements, so clicking edge of an existing partition doesn't resize it
+        // ignore small movements, so clicking an existing partition or its edge doesn't move or resize it
         var distance = position.X - _drag.StartX;
-        var delta = _drag.Partition.IsExisting && Math.Abs(distance) < ExistingDragThreshold ? 0 : ToBytes(distance);
+        if (_drag.Partition.IsExisting && Math.Abs(distance) < ExistingDragThreshold)
+            distance = 0;
+        var delta = ToBytes(distance);
+        _dragDistance = distance;
+        InvalidateVisual();
         switch (_drag.Mode)
         {
             case DragMode.Start:
@@ -675,6 +774,7 @@ public class PartitionLayoutBar : Control
 
         _drag = null;
         e.Pointer.Capture(null);
+        InvalidateVisual();
 
         // pointer can be released outside bar or away from edge, when size is limited
         var (segment, mode) = HitTest(e.GetPosition(this));
@@ -713,6 +813,7 @@ public class PartitionLayoutBar : Control
     {
         base.OnPointerCaptureLost(e);
         _drag = null;
+        InvalidateVisual();
         if (!IsPointerOver)
             SetHoverEdge(null);
     }

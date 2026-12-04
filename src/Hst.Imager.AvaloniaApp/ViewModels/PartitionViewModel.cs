@@ -16,7 +16,7 @@ using Unit = System.Reactive.Unit;
 namespace Hst.Imager.AvaloniaApp.ViewModels;
 
 /// <summary>
-/// Partition view model to initialize partition table, add, delete, resize and format partitions of a physical disk
+/// Partition view model to initialize partition table, add, delete, move, resize and format partitions of a physical disk
 /// or an image file. Changes are pending until applied. Disks with multiple partition tables like hybrid disks and
 /// PiStorm disks are edited as one layout with partitions of all partition tables.
 /// </summary>
@@ -109,6 +109,12 @@ public class PartitionViewModel : ViewModelBase
         AddPartitionToCommand = ReactiveCommand.CreateFromTask<AddPartitionRequest>(AddPartitionToAsync);
         ClonePartitionCommand = ReactiveCommand.CreateFromTask(ClonePartitionAsync,
             this.WhenAnyValue(x => x.CanClonePartition));
+        CutPartitionCommand = ReactiveCommand.Create(CutPartition, this.WhenAnyValue(x => x.CanCutPartition));
+        PastePartitionCommand = ReactiveCommand.Create(() => PastePartitionTo(_selectedSegment),
+            this.WhenAnyValue(x => x.CanPastePartition));
+        PastePartitionToCommand = ReactiveCommand.Create<PartitionSegmentViewModel>(PastePartitionTo);
+        CancelCutCommand = ReactiveCommand.Create(() => SetCutPartition(null),
+            this.WhenAnyValue(x => x.HasCutPartition));
         DeletePartitionCommand = ReactiveCommand.Create(DeletePartition, this.WhenAnyValue(x => x.IsPartitionSelected));
         EditPartitionCommand = ReactiveCommand.CreateFromTask(EditPartitionAsync, this.WhenAnyValue(x => x.IsPartitionSelected));
         EditFileSystemsCommand = ReactiveCommand.CreateFromTask(EditFileSystemsAsync, this.WhenAnyValue(x => x.IsRdb));
@@ -291,11 +297,20 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     public bool CanEditSize => _selectedPartition is { IsNew: true } or { CanResize: true };
 
+    /// <summary>
+    /// Free space preceding selected partition can be edited, which moves partition.
+    /// </summary>
+    public bool CanEditPosition => _selectedPartition is { CanMove: true };
+
+    public bool CanEditRange => CanEditSize || CanEditPosition;
+
     public string ExistingPartitionHelpText => _selectedPartition switch
     {
-        { CanResize: true } =>
-            "Partition and its file system can be resized, but not moved. Backup important data before resizing. Deleted files, which can be undeleted, might be lost when shrinking.",
-        { ResizableSize: not null } => "Partition can't be resized, when it's formatted.",
+        { CanResize: true, CanMove: true } =>
+            "Partition and its file system can be moved and resized. Backup important data before moving or resizing. Deleted files, which can be undeleted, might be lost when shrinking.",
+        { CanMove: true } =>
+            "Partition can be moved, but not resized, as its file system isn't supported. Backup important data before moving.",
+        { MovableStart: not null } => "Partition can't be moved or resized, when it's formatted.",
         _ => "Partition can't be moved or resized. Delete the partition to use its space for new partitions."
     };
 
@@ -355,6 +370,42 @@ public class PartitionViewModel : ViewModelBase
             return CanClonePartition
                 ? "Clone selected partition to a new partition with same partition type, file system and size. Data isn't copied"
                 : $"Unallocated space of {MediaOptions.FormatBytes(partition.Size)} is required to clone selected partition.";
+        }
+    }
+
+    /// <summary>
+    /// Partition cut, which is moved when pasted in unallocated space.
+    /// </summary>
+    private PartitionEntryViewModel? CutPartitionEntry =>
+        ActiveTables.SelectMany(x => x.Layout.Partitions).FirstOrDefault(x => x.IsCut);
+
+    public bool HasCutPartition => CutPartitionEntry != null;
+
+    public bool CanCutPartition => _selectedPartition is { CanMove: true };
+
+    public string CutPartitionHint => _selectedPartition switch
+    {
+        { IsCut: true } => "Cancel moving selected partition",
+        { CanMove: false, MovableStart: not null } => "Partition can't be moved, when it's formatted",
+        { CanMove: false } => "Only new partitions and existing Rigid Disk Block partitions can be moved",
+        _ => "Cut selected partition to move it to unallocated space, also on the other side of other partitions"
+    };
+
+    /// <summary>
+    /// Cut partition can be moved to selected unallocated space in same partition table with room for it.
+    /// </summary>
+    public bool CanPastePartition =>
+        CutPartitionEntry is { } partition && _layout != null && _layout.CanMoveTo(partition, _selectedSegment);
+
+    public string PastePartitionHint
+    {
+        get
+        {
+            if (CutPartitionEntry is not { } partition)
+                return "Cut a partition to move it to selected unallocated space";
+            if (_selectedSegment is not { IsUnallocated: true } segment)
+                return "Select unallocated space to move cut partition to";
+            return PartitionSegmentViewModel.GetPasteHint(partition, segment);
         }
     }
 
@@ -497,6 +548,8 @@ public class PartitionViewModel : ViewModelBase
         get
         {
             if (_selectedPartition == null || _layout == null) return string.Empty;
+            if (!CanEditSize)
+                return "Partition can't be resized.";
             var maxSize = MediaOptions.FormatBytes(_layout.GetMaxSize(_selectedPartition, _useExperimental));
             return _selectedPartition.ResizableSize.HasValue
                 ? $"{FormatMinSize(_selectedPartition)} Max size {maxSize}."
@@ -646,6 +699,23 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     public ReactiveCommand<Unit, Unit> ClonePartitionCommand { get; }
     public ReactiveCommand<Unit, Unit> DeletePartitionCommand { get; }
+
+    /// <summary>
+    /// Cut selected partition to move it by pasting it in unallocated space. Cutting it again cancels moving it.
+    /// </summary>
+    public ReactiveCommand<Unit, Unit> CutPartitionCommand { get; }
+
+    /// <summary>
+    /// Move cut partition to selected unallocated space.
+    /// </summary>
+    public ReactiveCommand<Unit, Unit> PastePartitionCommand { get; }
+
+    /// <summary>
+    /// Move cut partition to unallocated space clicked in visual view.
+    /// </summary>
+    public ReactiveCommand<PartitionSegmentViewModel, Unit> PastePartitionToCommand { get; }
+
+    public ReactiveCommand<Unit, Unit> CancelCutCommand { get; }
 
     /// <summary>
     /// Show partition dialog to edit selected partition.
@@ -1006,6 +1076,34 @@ public class PartitionViewModel : ViewModelBase
         await AddPartitionAsync(request.Placement);
     }
 
+    private void CutPartition() =>
+        SetCutPartition(_selectedPartition is { CanMove: true, IsCut: false } partition ? partition : null);
+
+    private void SetCutPartition(PartitionEntryViewModel? partition)
+    {
+        // only one partition is cut at a time, also when partitions are in different partition tables
+        foreach (var other in _tables.SelectMany(x => x.Layout.Partitions)
+                     .Where(x => x.IsCut && !ReferenceEquals(x, partition)).ToList())
+            other.IsCut = false;
+
+        if (partition != null)
+            partition.IsCut = true;
+    }
+
+    /// <summary>
+    /// Move cut partition to unallocated space and select it.
+    /// </summary>
+    private void PastePartitionTo(PartitionSegmentViewModel? segment)
+    {
+        if (segment == null || CutPartitionEntry is not { } partition || !segment.Layout.CanMoveTo(partition, segment))
+            return;
+
+        segment.Layout.MoveTo(partition, segment);
+        SetCutPartition(null);
+        if (Segments.FirstOrDefault(x => ReferenceEquals(x.Partition, partition)) is { } partitionSegment)
+            SetSelectedSegment(partitionSegment);
+    }
+
     private void DeletePartition()
     {
         if (_layout == null || _selectedPartition == null || _selectedSegment == null)
@@ -1296,8 +1394,18 @@ public class PartitionViewModel : ViewModelBase
         this.RaisePropertyChanged(nameof(ClonePartitionHint));
         this.RaisePropertyChanged(nameof(CanResizeRdb));
         this.RaisePropertyChanged(nameof(ResizeRdbHint));
+        RaiseMoveChanged();
         RaiseEditorChanged();
         RaiseFileSystemChanged();
+    }
+
+    private void RaiseMoveChanged()
+    {
+        this.RaisePropertyChanged(nameof(HasCutPartition));
+        this.RaisePropertyChanged(nameof(CanCutPartition));
+        this.RaisePropertyChanged(nameof(CutPartitionHint));
+        this.RaisePropertyChanged(nameof(CanPastePartition));
+        this.RaisePropertyChanged(nameof(PastePartitionHint));
     }
 
     private void RaiseFileSystemChanged()
@@ -1314,6 +1422,8 @@ public class PartitionViewModel : ViewModelBase
     private void RaiseEditorChanged()
     {
         this.RaisePropertyChanged(nameof(CanEditSize));
+        this.RaisePropertyChanged(nameof(CanEditPosition));
+        this.RaisePropertyChanged(nameof(CanEditRange));
         this.RaisePropertyChanged(nameof(ExistingPartitionHelpText));
         this.RaisePropertyChanged(nameof(EditorSize));
         this.RaisePropertyChanged(nameof(EditorFreeSpacePreceding));
@@ -1406,6 +1516,7 @@ public class PartitionViewModel : ViewModelBase
         this.RaisePropertyChanged(nameof(AddPartitionText));
         this.RaisePropertyChanged(nameof(CanClonePartition));
         this.RaisePropertyChanged(nameof(ClonePartitionHint));
+        RaiseMoveChanged();
         RaiseEditorChanged();
         RaiseFileSystemChanged();
     }
@@ -1427,6 +1538,10 @@ public class PartitionViewModel : ViewModelBase
         if (layout.IsRdbResized)
             operations.Add(
                 $"{(layout.IsRdbShrunk ? "Shrink" : "Expand")} Rigid Disk Block from {MediaOptions.FormatBytes(layout.OriginalUsableEnd)} to {MediaOptions.FormatBytes(layout.UsableEnd)}{location}");
+
+        foreach (var partition in layout.Partitions.Where(x => x.IsMoved))
+            operations.Add(
+                $"Move {layout.TableTypeName} partition #{partition.Number} {partition.ExistingDeviceName} from cylinder {partition.MovableStart!.Value / layout.Alignment} to {partition.Start / layout.Alignment}{location}");
 
         foreach (var partition in layout.Partitions.Where(x => x.IsResized))
             operations.Add(
@@ -1556,6 +1671,9 @@ public class PartitionViewModel : ViewModelBase
 
         errors.AddRange(layout.ValidateFileSystems().Select(x => $"{x}{location}"));
 
+        if (layout.PlanMoves() is { IsFaulted: true } moves)
+            errors.Add($"{moves.Error.Message}{location}");
+
         // expanding requires free space after rigid disk block and shrinking requires free space at end of it
         if (layout.IsRdbResized && layout.UsableEnd > layout.MaxRdbSize)
             errors.Add(
@@ -1648,8 +1766,8 @@ public class PartitionViewModel : ViewModelBase
 
         var sourceTypeFormatted = Source.IsImageFile ? "image file" : "physical disk";
         var name = _media.Name ?? _media.Path;
-        var resizeWarning = plans.Any(x => x.ResizePartitions.Count > 0)
-            ? " Resizing partitions changes their file systems and can't be cancelled while a partition is being resized. Backup important data first."
+        var resizeWarning = plans.Any(x => x.ResizePartitions.Count > 0 || x.MovePartitions.Count > 0)
+            ? " Moving and resizing partitions changes their data and can't be cancelled while a partition is being moved or resized. Data can be lost, if it's interrupted. Backup important data first."
             : string.Empty;
         if (!await _dialogService.ShowConfirmDialogAsync("Partition",
                 $"Do you want to apply {_pendingOperations.Count} pending operation(s) to {sourceTypeFormatted} '{name}'? Data on initialized disk, deleted and formatted partitions will be lost.{resizeWarning}"))

@@ -68,6 +68,32 @@ public partial class PartitionView : UserControl
     }
 
     /// <summary>
+    /// Cut and paste partition with keyboard shortcuts of platform and cancel cut with escape. Text boxes keep their own
+    /// cut and paste.
+    /// </summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+
+        if (e.Handled || _viewModel == null || e.Source is TextBox)
+            return;
+
+        var hotkeys = Application.Current?.PlatformSettings?.HotkeyConfiguration;
+        ICommand? command = e.Key == Key.Escape
+            ? _viewModel.CancelCutCommand
+            : hotkeys?.Cut.Any(x => x.Matches(e)) == true
+                ? _viewModel.CutPartitionCommand
+                : hotkeys?.Paste.Any(x => x.Matches(e)) == true
+                    ? _viewModel.PastePartitionCommand
+                    : null;
+        if (command?.CanExecute(null) != true)
+            return;
+
+        command.Execute(null);
+        e.Handled = true;
+    }
+
+    /// <summary>
     /// Edit partition double clicked in list view.
     /// </summary>
     private void OnPartitionsGridDoubleTapped(object? sender, TappedEventArgs e)

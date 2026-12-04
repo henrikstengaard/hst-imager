@@ -7,6 +7,7 @@ using Hst.Amiga.RigidDiskBlocks;
 using Hst.Amiga.RigidDiskBlocks.Recovery;
 using Hst.Core;
 using Hst.Imager.Core.Helpers;
+using Hst.Imager.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -14,7 +15,8 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// Full repair of disk repairing partition tables, then reading partitions again and repairing Amiga file systems
-/// in rigid disk block partitions. Partition table and file system repairs are written to the same log file and
+/// in rigid disk block partitions. Full repair of a disk includes PiStorm rigid disk blocks in master boot record and
+/// guid partition table partitions. Partition table and file system repairs are written to the same log file and
 /// combined in one report. Repair writes to disk and should only be done on a backup.
 /// </summary>
 public class FullRepairCommand(
@@ -78,11 +80,37 @@ public class FullRepairCommand(
 
         OnInformationMessage($"Writing log to '{fullLogPath}'");
 
-        await RepairPartitionTables(drives, fullLogPath, report, token);
+        await RepairPartitionTables(drives, fullLogPath, path, string.Empty, report, token);
+
+        // PiStorm partitions are read after partition tables are repaired, as they can be missing before
+        var piStormRdbPartitions = pathComponents.Length == 0 && !token.IsCancellationRequested
+            ? await ReadPiStormRdbPartitions(drives, report)
+            : [];
 
         if (!token.IsCancellationRequested)
         {
-            await RepairFileSystems(drives, fullLogPath, separator, pathComponents, report, token);
+            await RepairFileSystems(drives, fullLogPath, separator, pathComponents, piStormRdbPartitions.Count > 0,
+                report, token);
+        }
+
+        foreach (var (partitionTable, partitionNumber) in piStormRdbPartitions)
+        {
+            if (token.IsCancellationRequested)
+            {
+                break;
+            }
+
+            var rigidDiskBlockPath = string.Concat(path.TrimEnd('\\', '/'), separator, partitionTable, separator,
+                partitionNumber, separator, "rdb");
+            var name = $"PiStorm {partitionTable.ToUpperInvariant()} partition #{partitionNumber}: ";
+
+            await RepairPartitionTables(drives, fullLogPath, rigidDiskBlockPath, name, report, token);
+
+            if (!token.IsCancellationRequested)
+            {
+                await RepairRigidDiskBlockFileSystems(drives, fullLogPath, separator, rigidDiskBlockPath, name, true,
+                    report, token);
+            }
         }
 
         report.Aborted |= token.IsCancellationRequested;
@@ -128,13 +156,37 @@ public class FullRepairCommand(
         _ => false
     };
 
-    private async Task RepairPartitionTables(List<IPhysicalDrive> drives, string fullLogPath,
-        RecoveryReport report, CancellationToken token)
+    /// <summary>
+    /// Read partition table and number of PiStorm rigid disk block partitions in disk.
+    /// </summary>
+    private async Task<IReadOnlyList<(string PartitionTable, int PartitionNumber)>> ReadPiStormRdbPartitions(
+        List<IPhysicalDrive> drives, RecoveryReport report)
     {
-        OnInformationMessage($"Repairing partition tables in '{path}'");
+        var mediaResult = commandHelper.ResolveMedia(path);
+        var openResult = mediaResult.IsFaulted
+            ? new Result<Media>(mediaResult.Error)
+            : await commandHelper.GetReadableMedia(drives, mediaResult.Value.MediaPath, mediaResult.Value.Modifiers);
+        if (openResult.IsFaulted)
+        {
+            report.AddIssue(RecoveryIssueLevel.Error,
+                $"Failed to read PiStorm partitions: {openResult.Error.Message}");
+            return [];
+        }
+
+        using var media = openResult.Value;
+        return MediaHelper.GetPiStormRdbPartitions(media);
+    }
+
+    /// <summary>
+    /// Repair partition tables at path and add result to report with name in front of issues and stats.
+    /// </summary>
+    private async Task RepairPartitionTables(List<IPhysicalDrive> drives, string fullLogPath,
+        string partitionTablePath, string name, RecoveryReport report, CancellationToken token)
+    {
+        OnInformationMessage($"Repairing partition tables in '{partitionTablePath}'");
 
         var command = new PartitionTableRepairCommand(NullLogger<PartitionTableRepairCommand>.Instance,
-            commandHelper, drives, path, fullLogPath, null, rdbMode)
+            commandHelper, drives, partitionTablePath, fullLogPath, null, rdbMode)
         {
             AppendLog = true
         };
@@ -143,24 +195,35 @@ public class FullRepairCommand(
 
         if (partitionTableReport != null)
         {
-            report.TargetType = partitionTableReport.TargetType;
-            report.PartitionTablesFound = partitionTableReport.PartitionTablesFound;
-            report.PartitionsFound = partitionTableReport.PartitionsFound;
-            report.FileSystemsFound = partitionTableReport.FileSystemsFound;
+            report.TargetType = name.Length == 0
+                ? partitionTableReport.TargetType
+                : $"{report.TargetType}, PiStorm {partitionTableReport.TargetType}";
+            report.PartitionTablesFound = Add(report.PartitionTablesFound, partitionTableReport.PartitionTablesFound);
+            report.PartitionsFound = Add(report.PartitionsFound, partitionTableReport.PartitionsFound);
+            report.FileSystemsFound = Add(report.FileSystemsFound, partitionTableReport.FileSystemsFound);
             report.Written |= partitionTableReport.Written;
             report.Aborted |= partitionTableReport.Aborted;
-            report.Issues.AddRange(partitionTableReport.Issues);
-            report.Stats.AddRange(partitionTableReport.Stats);
+            foreach (var issue in partitionTableReport.Issues)
+            {
+                report.AddIssue(issue.Level, $"{name}{issue.Message}", issue.Block, issue.Path, issue.Fixed);
+            }
+
+            foreach (var stat in partitionTableReport.Stats)
+            {
+                report.AddStat($"{name}{stat.Key}", stat.Value);
+            }
         }
 
         if (result.IsFaulted)
         {
-            report.AddIssue(RecoveryIssueLevel.Error, $"Partition table repair failed: {result.Error.Message}");
+            report.AddIssue(RecoveryIssueLevel.Error, $"{name}Partition table repair failed: {result.Error.Message}");
         }
     }
 
+    private static int? Add(int? total, int? count) => count.HasValue ? (total ?? 0) + count : total;
+
     private async Task RepairFileSystems(List<IPhysicalDrive> drives, string fullLogPath, string separator,
-        string[] pathComponents, RecoveryReport report, CancellationToken token)
+        string[] pathComponents, bool hasPiStormRdb, RecoveryReport report, CancellationToken token)
     {
         // file systems are repaired in rigid disk block partitions
         var rigidDiskBlockPath = pathComponents.Length == 0
@@ -176,17 +239,33 @@ public class FullRepairCommand(
             return;
         }
 
-        OnInformationMessage("Reading partitions in rigid disk block");
+        // disk without rigid disk block, e.g. master boot record or guid partition table disk
+        var rigidDiskBlockExpected = pathComponents.Length > 0 || (report.TargetType ?? string.Empty).Contains("RDB");
+        if (!rigidDiskBlockExpected && hasPiStormRdb)
+        {
+            return;
+        }
+
+        await RepairRigidDiskBlockFileSystems(drives, fullLogPath, separator, rigidDiskBlockPath, string.Empty,
+            rigidDiskBlockExpected, report, token);
+    }
+
+    /// <summary>
+    /// Repair file systems in partitions of rigid disk block at path and add result to report with name in front of
+    /// issues and stats.
+    /// </summary>
+    private async Task RepairRigidDiskBlockFileSystems(List<IPhysicalDrive> drives, string fullLogPath,
+        string separator, string rigidDiskBlockPath, string name, bool rigidDiskBlockExpected, RecoveryReport report,
+        CancellationToken token)
+    {
+        OnInformationMessage($"Reading partitions in rigid disk block at '{rigidDiskBlockPath}'");
 
         var partitionBlocks = await ReadPartitionBlocks(drives, rigidDiskBlockPath);
         if (partitionBlocks == null)
         {
-            // disk without rigid disk block, e.g. master boot record or guid partition table disk
-            var rigidDiskBlockExpected = pathComponents.Length > 0 ||
-                                         (report.TargetType ?? string.Empty).Contains("RDB");
             report.AddIssue(rigidDiskBlockExpected ? RecoveryIssueLevel.Error : RecoveryIssueLevel.Info,
                 rigidDiskBlockExpected
-                    ? "Rigid disk block can't be read after partition table repair, file systems in partitions can't be repaired"
+                    ? $"{name}Rigid disk block can't be read after partition table repair, file systems in partitions can't be repaired"
                     : "No rigid disk block found, no file systems in partitions to repair");
             return;
         }
@@ -199,9 +278,9 @@ public class FullRepairCommand(
             }
 
             var partitionBlock = partitionBlocks[i];
-            var driveName = string.IsNullOrWhiteSpace(partitionBlock.DriveName)
+            var driveName = string.Concat(name, string.IsNullOrWhiteSpace(partitionBlock.DriveName)
                 ? $"Partition #{i + 1}"
-                : partitionBlock.DriveName;
+                : partitionBlock.DriveName);
 
             if (!RecoveryFileSystems.IsSupported(partitionBlock.DosTypeFormatted))
             {

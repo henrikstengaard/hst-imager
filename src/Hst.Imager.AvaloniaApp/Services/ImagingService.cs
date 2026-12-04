@@ -220,9 +220,14 @@ public class ImagingService : IImagingService
         var shrinkPartitions = plan.ResizePartitions.Where(x => !x.IsExpanded).ToList();
         var expandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
 
+        // file systems are checked when shrinking partitions, so only partitions, which aren't shrunk, are checked
+        var checkPartitionNumbers = plan.MovePartitions.Select(x => x.Number).Distinct()
+            .Where(x => shrinkPartitions.All(s => s.Number != x)).ToList();
+
         var steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
                     shrinkPartitions.Count * 2 + expandPartitions.Count +
+                    checkPartitionNumbers.Count + plan.MovePartitions.Count +
                     plan.UpdateFileSystems.Count +
                     plan.DeleteFileSystemNumbers.Count + plan.AddFileSystems.Count * 2 + rdbDosTypes.Count +
                     cloneFileSystems.Count +
@@ -247,26 +252,23 @@ public class ImagingService : IImagingService
         // partition numbers after deleting partitions, which decrease numbers of partitions after them
         int GetNumberAfterDelete(int number) => number - plan.DeletePartitionNumbers.Count(x => x < number);
 
-        // resize reports stages and data processed, which is shown as progress within its step
-        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun)
+        // move and resize report stages and data processed, which is shown as progress within their step
+        async Task RunWithStages(CommandBase command, Action<EventHandler<string>> addStageChanged, string title)
         {
-            var command = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
-                physicalDrives, path, partitionNumber, new Size(resize.Size, Unit.Bytes), null, plan.UseExperimental,
-                dryRun);
-            var resizeStage = string.Empty;
-            command.StageChanged += (_, message) =>
+            var commandStage = title;
+            addStageChanged((_, message) =>
             {
-                resizeStage = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}: {message}";
+                commandStage = $"{title}: {message}";
                 progress.Report(new ProgressModel
                 {
                     Title = "Partitioning",
-                    Stage = resizeStage,
+                    Stage = commandStage,
                     IsIndeterminate = true
                 });
-            };
+            });
             command.DataProcessed += (_, args) =>
             {
-                var progressModel = MapProgress("Partitioning", args, resizeStage);
+                var progressModel = MapProgress("Partitioning", args, commandStage);
                 progressModel.PercentComplete =
                     Math.Min(99.9, 100d / steps * (stepsExecuted + args.PercentComplete / 100));
                 progress.Report(progressModel);
@@ -274,11 +276,37 @@ public class ImagingService : IImagingService
             await Run(command);
         }
 
+        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun)
+        {
+            var command = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
+                physicalDrives, path, partitionNumber, new Size(resize.Size, Unit.Bytes), null, plan.UseExperimental,
+                dryRun);
+            await RunWithStages(command, x => command.StageChanged += x,
+                $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}");
+        }
+
+        async Task MovePartition(int number, int partitionNumber, uint startCylinder, bool checkOnly)
+        {
+            var command = new RdbPartMoveCommand(_loggerFactory.CreateLogger<RdbPartMoveCommand>(), commandHelper,
+                physicalDrives, path, partitionNumber, startCylinder, checkOnly);
+            await RunWithStages(command, x => command.StageChanged += x, $"Move partition #{number}");
+        }
+
+        async Task ResizeRdb()
+        {
+            await Run(new RdbResizeCommand(_loggerFactory.CreateLogger<RdbResizeCommand>(), commandHelper,
+                physicalDrives, path, new Size(plan.ResizeRdbSize!.Value, Unit.Bytes)));
+        }
+
         ReportStep();
 
         // check all partitions can be shrunk before anything is changed, as files might not fit in new size
         foreach (var resize in shrinkPartitions)
             await ResizePartition(resize, resize.Number, true);
+
+        // check file systems of all partitions to move before anything is changed
+        foreach (var number in checkPartitionNumbers)
+            await MovePartition(number, number, 0, true);
 
         // initialize partition table
         if (plan.Initialize)
@@ -327,15 +355,20 @@ public class ImagingService : IImagingService
         foreach (var resize in shrinkPartitions)
             await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
 
-        // resize rigid disk block after deleting partitions, which frees space at end of rigid disk block for
-        // shrinking it, and before adding partitions, which can use space of expanded rigid disk block
-        if (plan.ResizeRdbSize.HasValue)
-        {
-            await Run(new RdbResizeCommand(_loggerFactory.CreateLogger<RdbResizeCommand>(), commandHelper,
-                physicalDrives, path, new Size(plan.ResizeRdbSize.Value, Unit.Bytes)));
-        }
+        // expand rigid disk block before moving and adding partitions, which can use space of expanded rigid disk block
+        if (plan.ResizeRdbSize.HasValue && !plan.IsRdbShrunk)
+            await ResizeRdb();
 
-        // expand partitions, which can use space of deleted partitions and expanded rigid disk block
+        // move partitions in planned order, which can use space of deleted and shrunk partitions
+        foreach (var move in plan.MovePartitions)
+            await MovePartition(move.Number, GetNumberAfterDelete(move.Number),
+                (uint)(move.StartOffset / plan.CylinderSize), false);
+
+        // shrink rigid disk block after deleting, shrinking and moving partitions, which frees space at end of it
+        if (plan.ResizeRdbSize.HasValue && plan.IsRdbShrunk)
+            await ResizeRdb();
+
+        // expand partitions, which can use space of deleted and moved partitions and expanded rigid disk block
         foreach (var resize in expandPartitions)
             await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
 

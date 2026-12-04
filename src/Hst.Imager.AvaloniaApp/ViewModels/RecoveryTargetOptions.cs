@@ -69,10 +69,10 @@ public static class RecoveryTargetOptions
     }
 
     /// <summary>
-    /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block, which can be scanned, repaired
-    /// and salvaged, or adf image file.
+    /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block and PiStorm Rigid Disk Blocks,
+    /// which can be scanned, repaired and salvaged, or adf image file.
     /// </summary>
-    public static List<SelectOption> GetFileSystemOptions(MediaInfo media)
+    public static List<SelectOption> GetFileSystemOptions(MediaInfo media, IEnumerable<DiskPartitionTable> tables)
     {
         if (IsAdf(media))
         {
@@ -82,23 +82,23 @@ public static class RecoveryTargetOptions
             ];
         }
 
-        var rigidDiskBlock = media.DiskInfo?.RigidDiskBlock;
-        if (rigidDiskBlock == null)
-        {
-            return [];
-        }
-
         var separator = GetSeparator(media.Path);
-        return rigidDiskBlock.PartitionBlocks
+        return GetPartitionOptions(media.DiskInfo?.RigidDiskBlock, media.Path, separator, "Partition")
+            .Concat(tables.Where(x => !x.IsDiskPath).SelectMany(x => GetPartitionOptions(x.ContainerRigidDiskBlock,
+                x.Path, separator, $"PiStorm in {x.ContainerName}, partition")))
+            .ToList();
+    }
+
+    private static IEnumerable<SelectOption> GetPartitionOptions(RigidDiskBlock? rigidDiskBlock, string path,
+        string separator, string title) =>
+        (rigidDiskBlock?.PartitionBlocks ?? [])
             .Select((partitionBlock, index) => (PartitionBlock: partitionBlock, Number: index + 1))
             .Where(x => RecoveryFileSystems.IsSupported(x.PartitionBlock.DosTypeFormatted))
             .Select(x => new SelectOption
             {
-                Title = $"Partition #{x.Number}: {x.PartitionBlock.DriveName}, {x.PartitionBlock.DosTypeFormatted} ({MediaOptions.FormatBytes(GetPartitionSize(x.PartitionBlock))})",
-                Value = string.Concat(media.Path, separator, "rdb", separator, x.Number)
-            })
-            .ToList();
-    }
+                Title = $"{title} #{x.Number}: {x.PartitionBlock.DriveName}, {x.PartitionBlock.DosTypeFormatted} ({MediaOptions.FormatBytes(GetPartitionSize(x.PartitionBlock))})",
+                Value = string.Concat(path, separator, "rdb", separator, x.Number)
+            });
 
     private static void AddPiStormRdbOptions(List<SelectOption> options, string path, string separator,
         string name, string title, PartitionTablePart? partitionTablePart)

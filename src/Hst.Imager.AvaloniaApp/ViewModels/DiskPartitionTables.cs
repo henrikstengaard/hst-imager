@@ -79,7 +79,8 @@ public static class DiskPartitionTables
                     PartitionLayout.FromMediaInfo(piStormMedia, PartitionTableType.RigidDiskBlock), path)
                 {
                     Container = container,
-                    ContainerLayout = containerLayout
+                    ContainerLayout = containerLayout,
+                    ContainerRigidDiskBlock = piStormMedia.DiskInfo?.RigidDiskBlock
                 });
             }
         }
