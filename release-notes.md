@@ -33,6 +33,7 @@ Hst Imager console:
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
 - Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.
+- Fix fs copy and move commands failing, when source and destination are different Rigid Disk Block partitions in the same image file or physical drive.
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
 
 ## v1.0
