@@ -7,8 +7,56 @@ on:
         description: 'Only build artifacts, skip creating draft release'
         type: boolean
         default: false
+      publish_package:
+        description: 'Publish Hst.Imager.Core package to NuGet'
+        type: boolean
+        default: false
 
 jobs:
+  build-package:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # required for nuget trusted publishing
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+
+      # package version is set from git commit count in Directory.Build.targets
+      - name: Pack
+        run: dotnet pack ./src/Hst.Imager.Core/Hst.Imager.Core.csproj --configuration Release --output ./artifacts -p:PackageProjectUrl=https://github.com/${{ github.repository }} -p:RepositoryUrl=https://github.com/${{ github.repository }}
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: hst-imager.core.nupkg
+          path: ./artifacts/*.nupkg
+          retention-days: 3
+
+      - name: NuGet login
+        if: inputs.publish_package
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push
+        if: inputs.publish_package
+        run: |
+          dotnet nuget add source https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json --name github --username ${{ github.repository_owner }} --password ${{ github.token }} --store-password-in-clear-text
+          dotnet nuget push ./artifacts/*.nupkg --source "github" --skip-duplicate --api-key ${{ secrets.GITHUB_TOKEN }}
+          dotnet nuget push ./artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --skip-duplicate --api-key ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+
   build-console:
     runs-on: ubuntu-latest
     strategy:

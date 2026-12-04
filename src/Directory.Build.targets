@@ -14,6 +14,8 @@
     </Exec>
     <PropertyGroup Condition="'$(GitExitCode)' == '0' And $([System.Text.RegularExpressions.Regex]::IsMatch('$(GitCommitCount)', '^\d+$'))">
       <Version>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '^(.*)\.\d+.*$', '$1.$(GitCommitCount)'))</Version>
+      <!-- package version is evaluated from version before this target runs -->
+      <PackageVersion>$(Version)</PackageVersion>
     </PropertyGroup>
     <Message Importance="high" Text="$(MSBuildProjectName) version: $(Version)" />
   </Target>
