@@ -643,6 +643,20 @@ Example of rebuilding Rigid Disk Block on a 4GB vhd image file without asking to
 hst.imager recovery pt repair 4gb.vhd\rdb --mode rebuild --yes
 ```
 
+### Full scan
+
+Scans partition tables and file systems in all Rigid Disk Block partitions with supported file systems without writing any changes. Full scan of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system scans are written to the same log file.
+
+Example of full scan of partition tables and file systems on a 4GB vhd image file:
+```
+hst.imager recovery scan 4gb.vhd
+```
+
+Example of full scan of Rigid Disk Block and file systems in its partitions on a 4GB vhd image file:
+```
+hst.imager recovery scan 4gb.vhd\rdb
+```
+
 ### Full repair
 
 Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.

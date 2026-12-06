@@ -31,7 +31,7 @@ public static class RecoveryTargetOptions
         var diskInfo = media.DiskInfo;
         var options = new List<SelectOption>
         {
-            new() { Title = $"Disk, detect partition tables ({MediaOptions.FormatBytes(media.DiskSize)})", Value = media.Path }
+            new() { Title = $"All partition tables, detect ({MediaOptions.FormatBytes(media.DiskSize)})", Value = media.Path }
         };
 
         if (diskInfo?.GptPartitionTablePart != null)
@@ -123,7 +123,7 @@ public static class RecoveryTargetOptions
         (long)(partitionBlock.HighCyl - partitionBlock.LowCyl + 1) * partitionBlock.Surfaces *
         partitionBlock.BlocksPerTrack * 512;
 
-    private static bool IsAdf(MediaInfo media) =>
+    public static bool IsAdf(MediaInfo media) =>
         Path.GetExtension(media.Path).Equals(".adf", StringComparison.OrdinalIgnoreCase) ||
         (AdfSizes.Contains(media.DiskSize) && media.DiskInfo?.RdbPartitionTablePart == null &&
          media.DiskInfo?.MbrPartitionTablePart == null && media.DiskInfo?.GptPartitionTablePart == null);

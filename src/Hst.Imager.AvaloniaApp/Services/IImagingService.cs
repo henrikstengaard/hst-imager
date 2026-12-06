@@ -98,6 +98,9 @@ public interface IImagingService
     /// Full repair of partition tables and file systems in rigid disk block partitions at path. Repair writes to
     /// disk and should be done on a backup.
     /// </summary>
+    Task<RecoveryReport> FullScanAsync(string path, bool byteswap, string logPath,
+        IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null);
+
     Task<RecoveryReport> FullRepairAsync(string path, RecoveryMode rdbMode, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null);
 }

@@ -13,7 +13,8 @@ public enum RecoveryOperation
     FileSystemScan,
     FileSystemRepair,
     FileSystemSalvage,
-    FullRepair
+    FullRepair,
+    FullScan
 }
 
 /// <summary>
@@ -151,7 +152,7 @@ public class RecoveryReport
     public int? FilesFound { get; set; }
 
     /// <summary>
-    /// Number of file systems checked or repaired in partitions. Null, if operation is not a full repair.
+    /// Number of file systems checked or repaired in partitions. Null, if operation is not a full scan or repair.
     /// </summary>
     public int? FileSystemsChecked { get; set; }
 

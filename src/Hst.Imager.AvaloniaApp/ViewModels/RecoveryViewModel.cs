@@ -16,11 +16,36 @@ using Unit = System.Reactive.Unit;
 
 namespace Hst.Imager.AvaloniaApp.ViewModels;
 
-public class RecoveryOperationOption
+/// <summary>
+/// Recovery action to run on target.
+/// </summary>
+public enum RecoveryAction
+{
+    Scan,
+    Repair,
+    Salvage
+}
+
+/// <summary>
+/// Type of target to run recovery action on.
+/// </summary>
+public enum RecoveryTargetType
+{
+    Disk,
+    PartitionTable,
+    FileSystem
+}
+
+public class RecoveryActionOption
 {
     public string Title { get; init; } = string.Empty;
-    public string Description { get; init; } = string.Empty;
-    public RecoveryOperation Value { get; init; }
+    public RecoveryAction Value { get; init; }
+}
+
+public class RecoveryTargetTypeOption
+{
+    public string Title { get; init; } = string.Empty;
+    public RecoveryTargetType Value { get; init; }
 }
 
 public class RecoveryModeOption
@@ -41,7 +66,12 @@ public class RecoveryViewModel : ViewModelBase
     private readonly IDialogService _dialogService;
     private readonly INavigationService _navigationService;
 
-    private RecoveryOperationOption _selectedOperation;
+    private readonly List<RecoveryTargetTypeOption> _allTargetTypeOptions;
+    private RecoveryActionOption _selectedAction;
+    private List<RecoveryTargetTypeOption> _targetTypeOptions;
+    private RecoveryTargetTypeOption _selectedTargetType;
+    private RecoveryTargetType _preferredTargetType;
+    private bool _updatingTargetTypeOptions;
     private List<SelectOption> _targetOptions = [];
     private SelectOption? _selectedTarget;
     private string? _previousTarget;
@@ -76,40 +106,23 @@ public class RecoveryViewModel : ViewModelBase
         SourceLayout = new MediaPartitionLayoutViewModel(mediaService, Source);
         Source.Committed += (_, _) => UpdateDefaultLogPath();
 
-        OperationOptions =
+        ActionOptions =
         [
-            new RecoveryOperationOption
-            {
-                Title = "Scan partition table", Value = RecoveryOperation.PartitionTableScan,
-                Description = "Scan Rigid Disk Block, Master Boot Record or Guid Partition Table for errors without writing any changes."
-            },
-            new RecoveryOperationOption
-            {
-                Title = "Repair partition table", Value = RecoveryOperation.PartitionTableRepair,
-                Description = "Repair Rigid Disk Block using file systems found on disk or restore Guid Partition Table from backup."
-            },
-            new RecoveryOperationOption
-            {
-                Title = "Scan file system", Value = RecoveryOperation.FileSystemScan,
-                Description = "Scan Amiga file system (FFS, PFS3 or SFS) for errors without writing any changes."
-            },
-            new RecoveryOperationOption
-            {
-                Title = "Repair file system", Value = RecoveryOperation.FileSystemRepair,
-                Description = "Repair errors in Amiga file system (FFS, PFS3 or SFS)."
-            },
-            new RecoveryOperationOption
-            {
-                Title = "Salvage file system", Value = RecoveryOperation.FileSystemSalvage,
-                Description = "Salvage directories and files from Amiga file system (FFS, PFS3 or SFS) to a directory. The file system is never written to."
-            },
-            new RecoveryOperationOption
-            {
-                Title = "Full repair", Value = RecoveryOperation.FullRepair,
-                Description = "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks."
-            }
+            new RecoveryActionOption { Title = "Scan", Value = RecoveryAction.Scan },
+            new RecoveryActionOption { Title = "Repair", Value = RecoveryAction.Repair },
+            new RecoveryActionOption { Title = "Salvage", Value = RecoveryAction.Salvage }
         ];
-        _selectedOperation = OperationOptions[0];
+        _selectedAction = ActionOptions[0];
+
+        _allTargetTypeOptions =
+        [
+            new RecoveryTargetTypeOption { Title = "Disk", Value = RecoveryTargetType.Disk },
+            new RecoveryTargetTypeOption { Title = "Partition tables", Value = RecoveryTargetType.PartitionTable },
+            new RecoveryTargetTypeOption { Title = "File system", Value = RecoveryTargetType.FileSystem }
+        ];
+        _targetTypeOptions = _allTargetTypeOptions;
+        _selectedTargetType = _allTargetTypeOptions[0];
+        _preferredTargetType = _selectedTargetType.Value;
 
         RdbModeOptions =
         [
@@ -130,17 +143,17 @@ public class RecoveryViewModel : ViewModelBase
         BrowseLogPathCommand = ReactiveCommand.CreateFromTask(BrowseLogPathAsync);
         ResetLogPathCommand = ReactiveCommand.Create(ResetLogPath);
         StartCommand = ReactiveCommand.CreateFromTask(StartAsync,
-            this.WhenAnyValue(x => x.SelectedTarget, x => x.LogPath, x => x.OutputPath, x => x.SelectedOperation,
+            this.WhenAnyValue(x => x.IsTargetReady, x => x.LogPath, x => x.OutputPath, x => x.IsSalvage,
                 x => x.Progress.IsRunning,
-                (target, log, output, operation, running) => !running && target != null &&
-                                                             !string.IsNullOrWhiteSpace(log) &&
-                                                             (operation.Value != RecoveryOperation.FileSystemSalvage ||
-                                                              !string.IsNullOrWhiteSpace(output))));
+                (targetReady, log, output, salvage, running) => !running && targetReady &&
+                                                                !string.IsNullOrWhiteSpace(log) &&
+                                                                (!salvage || !string.IsNullOrWhiteSpace(output))));
         ResetCommand = ReactiveCommand.Create(() => _navigationService.NavigateTo("Recovery"),
             this.WhenAnyValue(x => x.Progress.IsRunning, running => !running));
 
-        // update targets available for operation, when media is loaded and its partition tables are read
-        this.WhenAnyValue(x => x.Source.Media, x => x.SourceLayout.ReadMedia).Subscribe(_ => UpdateTargetOptions());
+        // update target types and targets available, when media is loaded and its partition tables are read
+        this.WhenAnyValue(x => x.Source.Media, x => x.SourceLayout.ReadMedia)
+            .Subscribe(_ => UpdateTargetTypeOptions());
 
         _ = Source.InitializeAsync();
     }
@@ -149,57 +162,195 @@ public class RecoveryViewModel : ViewModelBase
     public MediaSelectionViewModel Source { get; }
     public MediaPartitionLayoutViewModel SourceLayout { get; }
 
-    public List<RecoveryOperationOption> OperationOptions { get; }
+    public List<RecoveryActionOption> ActionOptions { get; }
     public List<RecoveryModeOption> RdbModeOptions { get; }
     public List<UaeMetadataOption> UaeMetadataOptions { get; }
 
-    public RecoveryOperationOption SelectedOperation
+    public RecoveryActionOption SelectedAction
     {
-        get => _selectedOperation;
+        get => _selectedAction;
         set
         {
-            this.RaiseAndSetIfChanged(ref _selectedOperation, value);
-            this.RaisePropertyChanged(nameof(IsPartitionTableOperation));
-            this.RaisePropertyChanged(nameof(IsFileSystemOperation));
-            this.RaisePropertyChanged(nameof(IsRepair));
-            this.RaisePropertyChanged(nameof(IsPartitionTableRepair));
-            this.RaisePropertyChanged(nameof(IsSalvage));
-            this.RaisePropertyChanged(nameof(StartTitle));
-            this.RaisePropertyChanged(nameof(StartIcon));
-            this.RaisePropertyChanged(nameof(TargetHint));
-            UpdateTargetOptions();
-            UpdateDefaultLogPath();
+            if (value == null)
+            {
+                return;
+            }
+
+            this.RaiseAndSetIfChanged(ref _selectedAction, value);
+            UpdateTargetTypeOptions();
         }
     }
 
     /// <summary>
-    /// Operation targets disk or partition table, which includes full repair.
+    /// Target types available for selected action and disk. Salvage and adf image files only have file system.
     /// </summary>
-    public bool IsPartitionTableOperation => _selectedOperation.Value is RecoveryOperation.PartitionTableScan
-        or RecoveryOperation.PartitionTableRepair or RecoveryOperation.FullRepair;
+    public List<RecoveryTargetTypeOption> TargetTypeOptions
+    {
+        get => _targetTypeOptions;
+        private set => this.RaiseAndSetIfChanged(ref _targetTypeOptions, value);
+    }
 
-    public bool IsFileSystemOperation => !IsPartitionTableOperation;
+    public RecoveryTargetTypeOption SelectedTargetType
+    {
+        get => _selectedTargetType;
+        set
+        {
+            // combo box clears selected item, when target type options are changed
+            if (value == null)
+            {
+                return;
+            }
 
-    public bool IsRepair => _selectedOperation.Value is RecoveryOperation.PartitionTableRepair
+            this.RaiseAndSetIfChanged(ref _selectedTargetType, value);
+            if (_updatingTargetTypeOptions)
+            {
+                return;
+            }
+
+            _preferredTargetType = value.Value;
+            OnOperationChanged();
+        }
+    }
+
+    /// <summary>
+    /// Recovery operation for selected action and target type.
+    /// </summary>
+    public RecoveryOperation Operation => (_selectedAction.Value, _selectedTargetType.Value) switch
+    {
+        (RecoveryAction.Salvage, _) => RecoveryOperation.FileSystemSalvage,
+        (RecoveryAction.Scan, RecoveryTargetType.Disk) => RecoveryOperation.FullScan,
+        (RecoveryAction.Repair, RecoveryTargetType.Disk) => RecoveryOperation.FullRepair,
+        (RecoveryAction.Scan, RecoveryTargetType.PartitionTable) => RecoveryOperation.PartitionTableScan,
+        (RecoveryAction.Repair, RecoveryTargetType.PartitionTable) => RecoveryOperation.PartitionTableRepair,
+        (RecoveryAction.Scan, _) => RecoveryOperation.FileSystemScan,
+        _ => RecoveryOperation.FileSystemRepair
+    };
+
+    public string OperationTitle => Operation switch
+    {
+        RecoveryOperation.FullScan => "Full scan",
+        RecoveryOperation.FullRepair => "Full repair",
+        RecoveryOperation.PartitionTableScan => "Scan partition table",
+        RecoveryOperation.PartitionTableRepair => "Repair partition table",
+        RecoveryOperation.FileSystemScan => "Scan file system",
+        RecoveryOperation.FileSystemRepair => "Repair file system",
+        _ => "Salvage file system"
+    };
+
+    public string Description => Operation switch
+    {
+        RecoveryOperation.FullScan =>
+            "Scan partition tables and Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks for errors without writing any changes.",
+        RecoveryOperation.FullRepair =>
+            "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.",
+        RecoveryOperation.PartitionTableScan =>
+            "Scan Rigid Disk Block, Master Boot Record or Guid Partition Table for errors without writing any changes.",
+        RecoveryOperation.PartitionTableRepair =>
+            "Repair Rigid Disk Block using file systems found on disk or restore Guid Partition Table from backup.",
+        RecoveryOperation.FileSystemScan =>
+            "Scan Amiga file system (FFS, PFS3 or SFS) for errors without writing any changes.",
+        RecoveryOperation.FileSystemRepair => "Repair errors in Amiga file system (FFS, PFS3 or SFS).",
+        _ =>
+            "Salvage directories and files from Amiga file system (FFS, PFS3 or SFS) to a directory. The file system is never written to."
+    };
+
+    public bool IsDiskTarget => _selectedTargetType.Value == RecoveryTargetType.Disk;
+
+    private bool IsPartitionTableTarget => _selectedTargetType.Value == RecoveryTargetType.PartitionTable;
+
+    /// <summary>
+    /// Partition table or partition can be selected as target. Disk target is the entire disk.
+    /// </summary>
+    public bool IsTargetSelectable => !IsDiskTarget;
+
+    public string TargetLabel => IsPartitionTableTarget ? "Partition table" : "Partition";
+
+    /// <summary>
+    /// Disk is read and target is disk or a partition table or partition is selected.
+    /// </summary>
+    public bool IsTargetReady => IsDiskTarget
+        ? Source.Media != null && !IsReadingPartitionTables
+        : _selectedTarget != null;
+
+    public bool IsRepair => Operation is RecoveryOperation.PartitionTableRepair
         or RecoveryOperation.FileSystemRepair or RecoveryOperation.FullRepair;
 
     /// <summary>
     /// Operation repairs partition table, so rigid disk block repair mode can be selected.
     /// </summary>
-    public bool IsPartitionTableRepair => _selectedOperation.Value is RecoveryOperation.PartitionTableRepair
+    public bool IsPartitionTableRepair => Operation is RecoveryOperation.PartitionTableRepair
         or RecoveryOperation.FullRepair;
 
-    public bool IsSalvage => _selectedOperation.Value == RecoveryOperation.FileSystemSalvage;
+    public bool IsSalvage => Operation == RecoveryOperation.FileSystemSalvage;
 
     public string StartTitle => IsRepair ? "Start repair" : IsSalvage ? "Start salvage" : "Start scan";
 
     public string StartIcon => IsRepair ? "fa-screwdriver-wrench" : IsSalvage ? "fa-life-ring" : "fa-stethoscope";
 
-    public string TargetHint => _selectedOperation.Value == RecoveryOperation.FullRepair
-        ? "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions are repaired. Select disk to include all PiStorm Rigid Disk Blocks in its partitions."
-        : IsPartitionTableOperation
-        ?"Partition tables present are detected, when disk is selected. Select Rigid Disk Block to scan or repair a Rigid Disk Block, which is damaged and not detected."
-        : "Only partitions with Amiga file systems FFS, PFS3 and SFS are listed including partitions in PiStorm Rigid Disk Blocks. If partitions are missing due to a damaged Rigid Disk Block, repair partition table first.";
+    public string TargetHint => Operation switch
+    {
+        RecoveryOperation.FullScan =>
+            "Partition tables are scanned first, then file systems in all Rigid Disk Block partitions are scanned including PiStorm Rigid Disk Blocks.",
+        RecoveryOperation.FullRepair =>
+            "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions are repaired including PiStorm Rigid Disk Blocks.",
+        RecoveryOperation.PartitionTableScan or RecoveryOperation.PartitionTableRepair =>
+            "Partition tables present are detected, when all partition tables is selected. Select Rigid Disk Block to scan or repair a Rigid Disk Block, which is damaged and not detected.",
+        _ =>
+            "Only partitions with Amiga file systems FFS, PFS3 and SFS are listed including partitions in PiStorm Rigid Disk Blocks. If partitions are missing due to a damaged Rigid Disk Block, repair partition table first."
+    };
+
+    /// <summary>
+    /// Update target types available for selected action and disk. Previously selected target type is selected, if
+    /// available. Otherwise file system is selected.
+    /// </summary>
+    private void UpdateTargetTypeOptions()
+    {
+        var fileSystemOnly = _selectedAction.Value == RecoveryAction.Salvage ||
+                             (Source.Media != null && RecoveryTargetOptions.IsAdf(Source.Media));
+        var options = fileSystemOnly
+            ? _allTargetTypeOptions.Where(x => x.Value == RecoveryTargetType.FileSystem).ToList()
+            : _allTargetTypeOptions;
+
+        _updatingTargetTypeOptions = true;
+        try
+        {
+            if (!ReferenceEquals(options, _targetTypeOptions) &&
+                !options.SequenceEqual(_targetTypeOptions))
+            {
+                TargetTypeOptions = options;
+            }
+
+            SelectedTargetType = options.FirstOrDefault(x => x.Value == _preferredTargetType) ??
+                                 options.First(x => x.Value == RecoveryTargetType.FileSystem);
+        }
+        finally
+        {
+            _updatingTargetTypeOptions = false;
+        }
+
+        OnOperationChanged();
+    }
+
+    /// <summary>
+    /// Update properties, targets and log path depending on selected action and target type.
+    /// </summary>
+    private void OnOperationChanged()
+    {
+        this.RaisePropertyChanged(nameof(Operation));
+        this.RaisePropertyChanged(nameof(OperationTitle));
+        this.RaisePropertyChanged(nameof(Description));
+        this.RaisePropertyChanged(nameof(IsDiskTarget));
+        this.RaisePropertyChanged(nameof(IsTargetSelectable));
+        this.RaisePropertyChanged(nameof(TargetLabel));
+        this.RaisePropertyChanged(nameof(IsRepair));
+        this.RaisePropertyChanged(nameof(IsPartitionTableRepair));
+        this.RaisePropertyChanged(nameof(IsSalvage));
+        this.RaisePropertyChanged(nameof(StartTitle));
+        this.RaisePropertyChanged(nameof(StartIcon));
+        this.RaisePropertyChanged(nameof(TargetHint));
+        UpdateTargetOptions();
+        UpdateDefaultLogPath();
+    }
 
     /// <summary>
     /// Targets available for selected operation and disk with path as value.
@@ -213,13 +364,17 @@ public class RecoveryViewModel : ViewModelBase
     public SelectOption? SelectedTarget
     {
         get => _selectedTarget;
-        set => this.RaiseAndSetIfChanged(ref _selectedTarget, value);
+        set
+        {
+            this.RaiseAndSetIfChanged(ref _selectedTarget, value);
+            this.RaisePropertyChanged(nameof(IsTargetReady));
+        }
     }
 
     public string TargetPlaceholder => !Source.IsSelected
         ? "Select disk first"
         : IsReadingPartitionTables ? "Reading partition tables"
-        : IsPartitionTableOperation ? "No partition tables found" : "No partitions with supported file systems found";
+        : IsPartitionTableTarget ? "No partition tables found" : "No partitions with supported file systems found";
 
     public RecoveryModeOption SelectedRdbMode
     {
@@ -242,9 +397,10 @@ public class RecoveryViewModel : ViewModelBase
     private bool IsReadingPartitionTables => !ReferenceEquals(Source.Media, SourceLayout.ReadMedia);
 
     /// <summary>
-    /// Update targets available for selected operation from partition tables of selected disk. Selects previously
-    /// selected target, if available. Otherwise first target is selected. No targets are available, while partition
-    /// tables are being read, and previously selected target is kept until they are.
+    /// Update partition tables or partitions available as targets for selected target type from partition tables of
+    /// selected disk. Selects previously selected target, if available. Otherwise first target is selected. No targets
+    /// are available for disk target type and while partition tables are being read, and previously selected target is
+    /// kept until they are.
     /// </summary>
     private void UpdateTargetOptions()
     {
@@ -252,13 +408,18 @@ public class RecoveryViewModel : ViewModelBase
         var previous = _previousTarget;
         var options = Source.Media == null || IsReadingPartitionTables
             ? []
-            : IsPartitionTableOperation
-                ? RecoveryTargetOptions.GetPartitionTableOptions(Source.Media)
-                : RecoveryTargetOptions.GetFileSystemOptions(Source.Media, SourceLayout.Tables);
+            : _selectedTargetType.Value switch
+            {
+                RecoveryTargetType.PartitionTable => RecoveryTargetOptions.GetPartitionTableOptions(Source.Media),
+                RecoveryTargetType.FileSystem => RecoveryTargetOptions.GetFileSystemOptions(Source.Media,
+                    SourceLayout.Tables),
+                _ => []
+            };
 
         TargetOptions = options;
         SelectedTarget = options.FirstOrDefault(x => x.Value == previous) ?? options.FirstOrDefault();
         this.RaisePropertyChanged(nameof(TargetPlaceholder));
+        this.RaisePropertyChanged(nameof(IsTargetReady));
     }
 
     public string OutputPath
@@ -307,7 +468,7 @@ public class RecoveryViewModel : ViewModelBase
         {
             LogPath = string.IsNullOrWhiteSpace(Source.Path)
                 ? string.Empty
-                : RecoveryLogPath.GetDefault(Source.Path, Source.IsPhysicalDisk, _selectedOperation.Value);
+                : RecoveryLogPath.GetDefault(Source.Path, Source.IsPhysicalDisk, Operation);
         }
         finally
         {
@@ -333,9 +494,10 @@ public class RecoveryViewModel : ViewModelBase
 
     private async Task StartAsync()
     {
-        var operation = _selectedOperation.Value;
-        var targetPath = _selectedTarget!.Value;
-        var targetTitle = _selectedTarget.Title;
+        var operation = Operation;
+        var operationTitle = OperationTitle;
+        var targetPath = IsDiskTarget ? Source.Media!.Path : _selectedTarget!.Value;
+        var targetTitle = IsDiskTarget ? "Disk" : _selectedTarget!.Title;
         var logPath = LogPath.Trim();
         var outputPath = OutputPath.Trim();
         var byteswap = Source.Byteswap;
@@ -345,7 +507,7 @@ public class RecoveryViewModel : ViewModelBase
         var sourceType = Source.IsPhysicalDisk ? "physical disk" : "image file";
         var target = operation switch
         {
-            RecoveryOperation.FullRepair => "partition tables and file systems",
+            RecoveryOperation.FullScan or RecoveryOperation.FullRepair => "partition tables and file systems",
             RecoveryOperation.PartitionTableScan or RecoveryOperation.PartitionTableRepair => "partition table",
             _ => "file system"
         };
@@ -367,10 +529,12 @@ public class RecoveryViewModel : ViewModelBase
         if (!confirmed)
             return;
 
-        await Progress.RunAsync($"{_selectedOperation.Title} {description}", async (progress, details, token) =>
+        await Progress.RunAsync($"{operationTitle} {description}", async (progress, details, token) =>
         {
             var report = operation switch
             {
+                RecoveryOperation.FullScan => await _imagingService.FullScanAsync(targetPath, byteswap, logPath,
+                    progress, token, details),
                 RecoveryOperation.PartitionTableScan => await _imagingService.ScanPartitionTableAsync(targetPath,
                     null, byteswap, logPath, progress, token, details),
                 RecoveryOperation.PartitionTableRepair => await _imagingService.RepairPartitionTableAsync(
@@ -496,6 +660,7 @@ public class RecoveryViewModel : ViewModelBase
                 return GetStatus(report, partitionTable, multiple);
             case RecoveryOperation.FileSystemSalvage:
                 return report.Errors == 0 ? "Files salvaged" : "Files salvaged with errors";
+            case RecoveryOperation.FullScan:
             case RecoveryOperation.FullRepair:
                 return GetStatus(report, "Disk", false);
             default:

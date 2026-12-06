@@ -25,6 +25,7 @@ public static class RecoveryCommandFactory
 
         command.Add(CreatePartitionTable());
         command.Add(CreateFs());
+        command.Add(CreateFullScan());
         command.Add(CreateFullRepair());
 
         return command;
@@ -121,6 +122,25 @@ public static class RecoveryCommandFactory
         Description = "Rigid disk block repair mode. Fix repairs existing rigid disk block, Rebuild creates new rigid disk block from file systems found on disk and Auto fixes, if rigid disk block is found, otherwise rebuilds.",
         DefaultValueFactory = (ArgumentResult _) => RecoveryMode.Auto
     };
+
+    private static Command CreateFullScan()
+    {
+        var pathArgument = new Argument<string>("Path")
+        {
+            Description = "Path to physical drive or image file, optionally with partition table, e.g. disk.img\\rdb."
+        };
+        var recoveryLogOption = CreateRecoveryLogOption();
+
+        var command = new Command("scan", "Full scan of partition tables and Amiga file systems in rigid disk block partitions without writing any changes.");
+        command.SetAction(async (ParseResult ctx) =>
+        {
+            await CommandHandler.RecoveryFullScan(ctx.GetValue(pathArgument), ctx.GetValue(recoveryLogOption));
+        });
+        command.Add(pathArgument);
+        command.Add(recoveryLogOption);
+
+        return command;
+    }
 
     private static Command CreateFullRepair()
     {

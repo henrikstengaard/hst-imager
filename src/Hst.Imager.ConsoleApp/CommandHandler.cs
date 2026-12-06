@@ -886,6 +886,14 @@ namespace Hst.Imager.ConsoleApp
             await ExecuteRecovery(command, false);
         }
 
+        public static async Task RecoveryFullScan(string path, string recoveryLogPath)
+        {
+            using var commandHelper = GetCommandHelper();
+            var command = new FullScanCommand(GetLogger<FullScanCommand>(), commandHelper,
+                await GetPhysicalDrives(), path, recoveryLogPath);
+            await ExecuteRecovery(command, true);
+        }
+
         public static async Task RecoveryFullRepair(string path, RecoveryMode rdbMode, bool yes,
             string recoveryLogPath)
         {
