@@ -1690,9 +1690,12 @@ public class PartitionLayout
         foreach (var part in (partitionTablePart.Parts ?? []).Where(x => x.PartType == PartType.Partition))
         {
             var existingBiosType = int.TryParse(part.BiosType, out var biosType) ? biosType : (int?)null;
+            var isFat32Resizable = IsFat32Resizable(tableType, part);
             var entry = new PartitionEntryViewModel(tableType, false)
             {
                 Number = part.PartitionNumber,
+                ResizableSize = isFat32Resizable ? part.EndOffset - part.StartOffset + 1 : null,
+                MovableStart = isFat32Resizable ? part.StartOffset : null,
                 ExistingFileSystem = FormatExistingFileSystem(part),
                 UsedSize = GetUsedSize(part),
                 ExistingBiosType = existingBiosType,
@@ -1769,6 +1772,14 @@ public class PartitionLayout
     private static bool IsResizable(PartitionBlock partitionBlock, long cylinderSize) =>
         RdbPartitionFileSystemHelper.IsSupported(partitionBlock.DosType) &&
         IsAlignedToCylinders(partitionBlock, cylinderSize);
+
+    /// <summary>
+    /// Partitions with FAT32 file system can be moved and resized including their file system. Logical master boot
+    /// record partitions can't.
+    /// </summary>
+    private static bool IsFat32Resizable(PartitionTableType tableType, PartInfo part) =>
+        string.Equals(part.FileSystem, "FAT32", StringComparison.OrdinalIgnoreCase) &&
+        (tableType == PartitionTableType.GuidPartitionTable || part.IsPrimary);
 
     private static RdbPartitionProperties GetRdbProperties(PartitionBlock partitionBlock) => new(
         partitionBlock.NumBuffer, partitionBlock.MaxTransfer, partitionBlock.Mask, partitionBlock.BootPriority,

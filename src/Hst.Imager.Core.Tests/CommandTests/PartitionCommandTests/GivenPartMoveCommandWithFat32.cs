@@ -1,0 +1,138 @@
+using System;
+using System.Threading.Tasks;
+using Hst.Core;
+using Hst.Core.Extensions;
+using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.PartitionCommands;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Hst.Imager.Core.Tests.CommandTests.PartitionCommandTests;
+
+public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
+{
+    private const long StartSector = 2048;
+
+    private static Task<Result> Move(TestCommandHelper testCommandHelper, string path, PartitionTableType tableType,
+        long startSector, int partitionNumber = 1, bool checkOnly = false) =>
+        new PartMoveCommand(new NullLogger<PartMoveCommand>(), testCommandHelper, [], tableType, path,
+            partitionNumber, startSector, checkOnly).Execute(default);
+
+    [Theory]
+    [InlineData(PartitionTableType.MasterBootRecord, 20000)]
+    [InlineData(PartitionTableType.MasterBootRecord, 200000)]
+    [InlineData(PartitionTableType.GuidPartitionTable, 20000)]
+    [InlineData(PartitionTableType.GuidPartitionTable, 200000)]
+    public async Task When_MovingPartitionForward_Then_PartitionIsMovedAndFilesAreKept(
+        PartitionTableType tableType, long sectors)
+    {
+        // arrange - disk with fat32 partition and file
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        var data = CreateFileData(3 * 1024 * 1024, 1);
+        await WriteFile(testCommandHelper, path, tableType, "dir\\file.bin", data);
+        var newStartSector = StartSector + sectors;
+
+        // act - move partition
+        var result = await Move(testCommandHelper, path, tableType, newStartSector);
+
+        // assert - partition is moved keeping its size
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (startSector, endSector) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(newStartSector, startSector);
+        Assert.Equal(newStartSector + 64.MB() / SectorSize - 1, endSector);
+
+        // assert - hidden sectors of file system is new start sector and file is kept
+        Assert.Equal((uint)newStartSector, await ReadHiddenSectors(testCommandHelper, path, tableType));
+        await CheckFileSystem(testCommandHelper, path, tableType);
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "dir\\file.bin"));
+    }
+
+    [Fact]
+    public async Task When_MovingPartitionBackward_Then_PartitionIsMovedAndFilesAreKept()
+    {
+        // arrange - disk with fat32 partition and file
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var oldStartSector = StartSector + 30.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (oldStartSector, 64.MB() / SectorSize));
+        var data = CreateFileData(3 * 1024 * 1024, 1);
+        await WriteFile(testCommandHelper, path, tableType, "file.bin", data);
+
+        // act - move partition backward
+        var result = await Move(testCommandHelper, path, tableType, StartSector);
+
+        // assert - partition is moved and file is kept
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector, startSector);
+        Assert.Equal((uint)StartSector, await ReadHiddenSectors(testCommandHelper, path, tableType));
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin"));
+    }
+
+    [Fact]
+    public async Task When_MovingPartitionOverOtherPartition_Then_ErrorIsReturned()
+    {
+        // arrange - disk with two fat32 partitions
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var secondStartSector = StartSector + 70.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize),
+            (secondStartSector, 40.MB() / SectorSize));
+
+        // act - move first partition overlapping second partition
+        var result = await Move(testCommandHelper, path, tableType, StartSector + 20.MB() / SectorSize);
+
+        // assert - move fails and partition is unchanged
+        Assert.True(result.IsFaulted);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector, startSector);
+    }
+
+    [Theory]
+    [InlineData(PartitionTableType.MasterBootRecord)]
+    [InlineData(PartitionTableType.GuidPartitionTable)]
+    public async Task When_MovingPartitionAfterOtherPartition_Then_PartitionNumbersAreKept(
+        PartitionTableType tableType)
+    {
+        // arrange - disk with two fat32 partitions and free space after them
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var secondStartSector = StartSector + 64.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 240.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize),
+            (secondStartSector, 40.MB() / SectorSize));
+        var data = CreateFileData(1024 * 1024, 1);
+        await WriteFile(testCommandHelper, path, tableType, "file.bin", data);
+        var newStartSector = StartSector + 120.MB() / SectorSize;
+
+        // act - move first partition after second partition
+        var result = await Move(testCommandHelper, path, tableType, newStartSector);
+
+        // assert - first partition is moved and partition numbers are kept
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(newStartSector, (await ReadPartition(testCommandHelper, path, tableType, 1)).StartSector);
+        Assert.Equal(secondStartSector, (await ReadPartition(testCommandHelper, path, tableType, 2)).StartSector);
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin"));
+    }
+
+    [Fact]
+    public async Task When_CheckingPartition_Then_PartitionIsNotMoved()
+    {
+        // arrange - disk with fat32 partition
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+
+        // act - check partition
+        var result = await Move(testCommandHelper, path, tableType, 0, checkOnly: true);
+
+        // assert - check succeeds and partition is not moved
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector, startSector);
+    }
+}

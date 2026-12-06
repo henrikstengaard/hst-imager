@@ -387,7 +387,8 @@ public class PartitionViewModel : ViewModelBase
     {
         { IsCut: true } => "Cancel moving selected partition",
         { CanMove: false, MovableStart: not null } => "Partition can't be moved, when it's formatted",
-        { CanMove: false } => "Only new partitions and existing Rigid Disk Block partitions can be moved",
+        { CanMove: false } =>
+            "Only new partitions, existing Rigid Disk Block partitions and existing partitions with FAT32 file system can be moved",
         _ => "Cut selected partition to move it to unallocated space, also on the other side of other partitions"
     };
 
@@ -872,13 +873,13 @@ public class PartitionViewModel : ViewModelBase
             return;
 
         _minSizeCancellation = new CancellationTokenSource();
-        _minSizeTask = CalculateMinSizeAsync(_minSizeTask, partition, table.Path, Source.Byteswap, number,
-            _minSizeCancellation);
+        _minSizeTask = CalculateMinSizeAsync(_minSizeTask, partition, table.Path, Source.Byteswap,
+            table.Layout.TableType, number, _minSizeCancellation);
     }
 
     private (DiskPartitionTable? Table, PartitionEntryViewModel? Partition) FindPartitionWithUnknownMinSize()
     {
-        var partitions = ActiveTables.Where(x => x.Layout.IsRdb)
+        var partitions = ActiveTables
             .SelectMany(table => table.Layout.Partitions.Select(partition => (Table: table, Partition: partition)))
             .Where(x => x.Partition is { IsMinSizeUnknown: true, Number: not null })
             .ToList();
@@ -889,7 +890,7 @@ public class PartitionViewModel : ViewModelBase
     }
 
     private async Task CalculateMinSizeAsync(Task previous, PartitionEntryViewModel partition, string path,
-        bool byteswap, int partitionNumber, CancellationTokenSource cancellation)
+        bool byteswap, PartitionTableType tableType, int partitionNumber, CancellationTokenSource cancellation)
     {
         await previous;
 
@@ -901,7 +902,7 @@ public class PartitionViewModel : ViewModelBase
         {
             if (!token.IsCancellationRequested)
                 minSize = await Task.Run(() =>
-                    _imagingService.GetMinPartitionSizeAsync(path, byteswap, partitionNumber, token), token);
+                    _imagingService.GetMinPartitionSizeAsync(path, byteswap, tableType, partitionNumber, token), token);
         }
         catch (Exception e)
         {
@@ -1539,13 +1540,16 @@ public class PartitionViewModel : ViewModelBase
             operations.Add(
                 $"{(layout.IsRdbShrunk ? "Shrink" : "Expand")} Rigid Disk Block from {MediaOptions.FormatBytes(layout.OriginalUsableEnd)} to {MediaOptions.FormatBytes(layout.UsableEnd)}{location}");
 
+        // rigid disk block partitions are moved in cylinders, master boot record and guid partition table partitions in
+        // sectors
+        var (positionUnit, positionSize) = layout.IsRdb ? ("cylinder", layout.Alignment) : ("sector", 512L);
         foreach (var partition in layout.Partitions.Where(x => x.IsMoved))
             operations.Add(
-                $"Move {layout.TableTypeName} partition #{partition.Number} {partition.ExistingDeviceName} from cylinder {partition.MovableStart!.Value / layout.Alignment} to {partition.Start / layout.Alignment}{location}");
+                $"Move {layout.TableTypeName} partition #{partition.Number}{FormatDeviceName(partition)} from {positionUnit} {partition.MovableStart!.Value / positionSize} to {partition.Start / positionSize}{location}");
 
         foreach (var partition in layout.Partitions.Where(x => x.IsResized))
             operations.Add(
-                $"{(partition.IsExpanded ? "Expand" : "Shrink")} {layout.TableTypeName} partition #{partition.Number} {partition.ExistingDeviceName} from {MediaOptions.FormatBytes(partition.ResizableSize!.Value)} to {MediaOptions.FormatBytes(partition.Size)}{location}");
+                $"{(partition.IsExpanded ? "Expand" : "Shrink")} {layout.TableTypeName} partition #{partition.Number}{FormatDeviceName(partition)} from {MediaOptions.FormatBytes(partition.ResizableSize!.Value)} to {MediaOptions.FormatBytes(partition.Size)}{location}");
 
         foreach (var partition in layout.Partitions)
         {
@@ -1666,13 +1670,13 @@ public class PartitionViewModel : ViewModelBase
                         $"Partition #{partition.Number} can't be formatted with {PartitionFileSystems.GetTitle(partition.FileSystem)}, as changing its partition type requires it to end 100 sectors before end of disk. Delete and add the partition instead");
             }
 
+            ValidateMovesAndResizes(layout, location, errors);
             return;
         }
 
         errors.AddRange(layout.ValidateFileSystems().Select(x => $"{x}{location}"));
 
-        if (layout.PlanMoves() is { IsFaulted: true } moves)
-            errors.Add($"{moves.Error.Message}{location}");
+        ValidateMovesAndResizes(layout, location, errors);
 
         // expanding requires free space after rigid disk block and shrinking requires free space at end of it
         if (layout.IsRdbResized && layout.UsableEnd > layout.MaxRdbSize)
@@ -1722,11 +1726,6 @@ public class PartitionViewModel : ViewModelBase
                      !_useExperimental && x.Size > layout.Pfs3MaxPartitionSize))
             errors.Add(
                 $"Partition {partition.DeviceName} is larger than PFS3 max partition size of {MediaOptions.FormatBytes(layout.Pfs3MaxPartitionSize)}. Reduce size or use PFS3 experimental partition sizes");
-
-        // partition can be shrunk to less than min size, before min size is calculated
-        foreach (var partition in layout.Partitions.Where(x => x.IsShrunk && x.Size < x.MinSize))
-            errors.Add(
-                $"Partition #{partition.Number}{FormatDeviceName(partition)} can't be shrunk to {MediaOptions.FormatBytes(partition.Size)}, min size is {MediaOptions.FormatBytes(partition.MinSize!.Value)}{location}");
 
         foreach (var deviceName in layout.Partitions
                      .Where(x => !string.IsNullOrWhiteSpace(x.DeviceName))
@@ -1806,6 +1805,20 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     private string FormatContainer(PartitionLayout? layout) =>
         FindTable(layout) is { IsDiskPath: false } table ? $" in {table.ContainerName}" : string.Empty;
+
+    /// <summary>
+    /// Validate existing partitions can be moved in planned order and aren't shrunk to less than their min size.
+    /// </summary>
+    private static void ValidateMovesAndResizes(PartitionLayout layout, string location, List<string> errors)
+    {
+        if (layout.PlanMoves() is { IsFaulted: true } moves)
+            errors.Add($"{moves.Error.Message}{location}");
+
+        // partition can be shrunk to less than min size, before min size is calculated
+        foreach (var partition in layout.Partitions.Where(x => x.IsShrunk && x.Size < x.MinSize))
+            errors.Add(
+                $"Partition #{partition.Number}{FormatDeviceName(partition)} can't be shrunk to {MediaOptions.FormatBytes(partition.Size)}, min size is {MediaOptions.FormatBytes(partition.MinSize!.Value)}{location}");
+    }
 
     private static string FormatDeviceName(PartitionEntryViewModel partition) =>
         partition.IsRdb && !string.IsNullOrWhiteSpace(partition.DeviceName) ? $" {partition.DeviceName}" : string.Empty;

@@ -1,0 +1,314 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using DiscUtils;
+using DiscUtils.Partitions;
+using Hst.Core;
+using Hst.Imager.Core.Commands.RecoveryCommands;
+using Hst.Imager.Core.Helpers;
+using Hst.Imager.Core.Models;
+
+namespace Hst.Imager.Core.Commands.PartitionCommands;
+
+/// <summary>
+/// Partition in master boot record or guid partition table.
+/// </summary>
+/// <param name="Number">Partition number starting from 1.</param>
+/// <param name="StartSector">Start sector.</param>
+/// <param name="EndSector">End sector.</param>
+/// <param name="CanChange">Start and end sector can be changed. Logical master boot record partitions can't.</param>
+public record BasicPartition(int Number, long StartSector, long EndSector, bool CanChange)
+{
+    public long Sectors => EndSector - StartSector + 1;
+}
+
+/// <summary>
+/// Master boot record or guid partition table with partitions, which can be moved and resized by changing their
+/// start and end sector. Partitions are read with DiscUtils using same partition numbers as info commands and
+/// changed by writing partition entries directly, as DiscUtils doesn't support changing partitions.
+/// </summary>
+public abstract class BasicPartitionTable
+{
+    protected BasicPartitionTable(Stream stream, int sectorSize, long firstUsableSector, long lastUsableSector,
+        IReadOnlyList<BasicPartition> partitions)
+    {
+        Stream = stream;
+        SectorSize = sectorSize;
+        FirstUsableSector = firstUsableSector;
+        LastUsableSector = lastUsableSector;
+        Partitions = partitions;
+    }
+
+    protected Stream Stream { get; }
+
+    public abstract string Name { get; }
+
+    public int SectorSize { get; }
+
+    public long FirstUsableSector { get; }
+
+    public long LastUsableSector { get; }
+
+    public IReadOnlyList<BasicPartition> Partitions { get; private set; }
+
+    /// <summary>
+    /// Change start and end sector of partition.
+    /// </summary>
+    public async Task Update(BasicPartition partition, long startSector, long endSector)
+    {
+        await WriteEntry(partition, startSector, endSector);
+        await Stream.FlushAsync(CancellationToken.None);
+        Partitions = Partitions
+            .Select(x => x.Number == partition.Number ? x with { StartSector = startSector, EndSector = endSector } : x)
+            .ToList();
+    }
+
+    protected abstract Task WriteEntry(BasicPartition partition, long startSector, long endSector);
+
+    /// <summary>
+    /// Range is within usable sectors and doesn't overlap other partitions than partition.
+    /// </summary>
+    public bool IsAvailable(BasicPartition partition, long startSector, long endSector) =>
+        startSector >= FirstUsableSector && endSector <= LastUsableSector && startSector <= endSector &&
+        !Partitions.Any(x => x.Number != partition.Number && x.StartSector <= endSector &&
+                             startSector <= x.EndSector);
+
+    /// <summary>
+    /// Get last sector available for partition starting at start sector, which is the sector before next partition
+    /// or last usable sector.
+    /// </summary>
+    public long GetLastAvailableSector(BasicPartition partition, long startSector) =>
+        Partitions.Where(x => x.Number != partition.Number && x.StartSector > startSector)
+            .Select(x => x.StartSector - 1)
+            .Append(LastUsableSector)
+            .Min();
+
+    protected async Task<byte[]> ReadSectors(long sector, int count)
+    {
+        var bytes = new byte[count * SectorSize];
+        Stream.Seek(sector * SectorSize, SeekOrigin.Begin);
+        await Stream.ReadExactlyAsync(bytes);
+        return bytes;
+    }
+
+    protected async Task WriteSectors(long sector, byte[] bytes)
+    {
+        Stream.Seek(sector * SectorSize, SeekOrigin.Begin);
+        await Stream.WriteAsync(bytes);
+    }
+
+    /// <summary>
+    /// Read master boot record or guid partition table from media.
+    /// </summary>
+    public static async Task<Result<BasicPartitionTable>> Read(ICommandHelper commandHelper, Media media,
+        PartitionTableType tableType)
+    {
+        var disk = await MediaHelper.ResolveVirtualDisk(media);
+        var stream = MediaHelper.GetStreamFromMedia(media);
+
+        return tableType switch
+        {
+            PartitionTableType.MasterBootRecord => await MbrPartitionTable.Read(commandHelper, media, disk, stream),
+            PartitionTableType.GuidPartitionTable => GptPartitionTable.Read(disk, stream),
+            _ => new Result<BasicPartitionTable>(new Error($"Unsupported partition table '{tableType}'"))
+        };
+    }
+
+    private class MbrPartitionTable(
+        Stream stream,
+        int sectorSize,
+        long firstUsableSector,
+        long lastUsableSector,
+        IReadOnlyList<BasicPartition> partitions,
+        Geometry geometry)
+        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions)
+    {
+        public override string Name => "Master Boot Record";
+
+        public static async Task<Result<BasicPartitionTable>> Read(ICommandHelper commandHelper, Media media,
+            VirtualDisk disk, Stream stream)
+        {
+            BiosPartitionTable biosPartitionTable;
+            try
+            {
+                biosPartitionTable = new BiosPartitionTable(disk);
+            }
+            catch (Exception)
+            {
+                return new Result<BasicPartitionTable>(new Error("Master Boot Record not found"));
+            }
+
+            var partitions = biosPartitionTable.Partitions.OfType<BiosPartitionInfo>()
+                .Select((x, i) => new BasicPartition(i + 1, x.FirstSector, x.LastSector, x.IsPrimary))
+                .ToList();
+
+            // master boot record partitions in hybrid disk are placed after rigid disk block
+            var firstUsableSector = 1L;
+            var diskInfo = await commandHelper.ReadDiskInfo(media);
+            var rdbPartitionTable = diskInfo?.PartitionTables.FirstOrDefault(x =>
+                x.Type == PartitionTableType.RigidDiskBlock);
+            if (rdbPartitionTable != null)
+            {
+                firstUsableSector = Math.Max(firstUsableSector,
+                    (rdbPartitionTable.Size + disk.SectorSize - 1) / disk.SectorSize);
+            }
+
+            // master boot record stores start and number of sectors as 32-bit values
+            var totalSectors = disk.Capacity / disk.SectorSize;
+            var lastUsableSector = Math.Min(totalSectors - 1, uint.MaxValue - 1L);
+            var geometry = biosPartitionTable.DiskGeometry ?? Geometry.FromCapacity(disk.Capacity, disk.SectorSize);
+
+            return new Result<BasicPartitionTable>(new MbrPartitionTable(stream, disk.SectorSize,
+                firstUsableSector, lastUsableSector, partitions, geometry));
+        }
+
+        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
+        {
+            var sector = await ReadSectors(0, 1);
+
+            // find primary partition entry with start and size of partition
+            var entryOffset = -1;
+            for (var i = 0; i < 4; i++)
+            {
+                var offset = 0x1be + i * 16;
+                var entry = sector.AsSpan(offset, 16);
+                if (entry[4] != 0 &&
+                    BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]) == partition.StartSector &&
+                    BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]) == partition.Sectors)
+                {
+                    entryOffset = offset;
+                    break;
+                }
+            }
+
+            if (entryOffset < 0)
+            {
+                throw new IOException($"Master Boot Record partition entry for partition {partition.Number} not found");
+            }
+
+            var newEntry = sector.AsSpan(entryOffset, 16);
+            WriteChs(newEntry[1..], startSector);
+            WriteChs(newEntry[5..], endSector);
+            BinaryPrimitives.WriteUInt32LittleEndian(newEntry[8..], (uint)startSector);
+            BinaryPrimitives.WriteUInt32LittleEndian(newEntry[12..], (uint)(endSector - startSector + 1));
+
+            await WriteSectors(0, sector);
+        }
+
+        /// <summary>
+        /// Write cylinder, head and sector address. Addresses beyond 1023 cylinders use max address.
+        /// </summary>
+        private void WriteChs(Span<byte> bytes, long sector)
+        {
+            var chs = geometry.ToChsAddress(sector);
+            int cylinder = chs.Cylinder, head = chs.Head, sectorNumber = chs.Sector;
+            if (cylinder > 1023)
+            {
+                cylinder = 1023;
+                head = 254;
+                sectorNumber = 63;
+            }
+
+            bytes[0] = (byte)head;
+            bytes[1] = (byte)((sectorNumber & 0x3f) | ((cylinder >> 2) & 0xc0));
+            bytes[2] = (byte)(cylinder & 0xff);
+        }
+    }
+
+    private class GptPartitionTable(
+        Stream stream,
+        int sectorSize,
+        long firstUsableSector,
+        long lastUsableSector,
+        IReadOnlyList<BasicPartition> partitions,
+        IReadOnlyDictionary<int, Guid> identities)
+        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions)
+    {
+        public override string Name => "Guid Partition Table";
+
+        public static Result<BasicPartitionTable> Read(VirtualDisk disk, Stream stream)
+        {
+            GuidPartitionTable guidPartitionTable;
+            try
+            {
+                guidPartitionTable = new GuidPartitionTable(disk);
+            }
+            catch (Exception)
+            {
+                return new Result<BasicPartitionTable>(new Error("Guid Partition Table not found"));
+            }
+
+            var guidPartitions = guidPartitionTable.Partitions.OfType<GuidPartitionInfo>().ToList();
+            var partitions = guidPartitions
+                .Select((x, i) => new BasicPartition(i + 1, x.FirstSector, x.LastSector, true))
+                .ToList();
+            var identities = guidPartitions.Select((x, i) => (Number: i + 1, x.Identity))
+                .ToDictionary(x => x.Number, x => x.Identity);
+
+            return new Result<BasicPartitionTable>(new GptPartitionTable(stream, disk.SectorSize,
+                guidPartitionTable.FirstUsableSector, guidPartitionTable.LastUsableSector, partitions,
+                identities));
+        }
+
+        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
+        {
+            var primaryHeader = await ReadSectors(1, 1);
+            var backupLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(primaryHeader.AsSpan(32));
+
+            await WriteEntry(primaryHeader, 1, partition, startSector, endSector);
+
+            var backupHeader = await ReadSectors(backupLba, 1);
+            if (backupHeader.AsSpan(0, 8).SequenceEqual("EFI PART"u8))
+            {
+                await WriteEntry(backupHeader, backupLba, partition, startSector, endSector);
+            }
+        }
+
+        /// <summary>
+        /// Write partition entry in partition entries of header and update checksums of header.
+        /// </summary>
+        private async Task WriteEntry(byte[] header, long headerLba, BasicPartition partition, long startSector,
+            long endSector)
+        {
+            var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
+            var entriesLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(72));
+            var entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(80));
+            var entrySize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84));
+            var entriesSectors = ((long)entryCount * entrySize + SectorSize - 1) / SectorSize;
+
+            var entries = await ReadSectors(entriesLba, (int)entriesSectors);
+            var identity = identities[partition.Number];
+
+            var entryOffset = -1;
+            for (var i = 0; i < entryCount; i++)
+            {
+                if (new Guid(entries.AsSpan(i * entrySize + 16, 16)) == identity)
+                {
+                    entryOffset = i * entrySize;
+                    break;
+                }
+            }
+
+            if (entryOffset < 0)
+            {
+                throw new IOException(
+                    $"Guid Partition Table partition entry for partition {partition.Number} not found");
+            }
+
+            BinaryPrimitives.WriteUInt64LittleEndian(entries.AsSpan(entryOffset + 32), (ulong)startSector);
+            BinaryPrimitives.WriteUInt64LittleEndian(entries.AsSpan(entryOffset + 40), (ulong)endSector);
+
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(88),
+                Crc32.Compute(entries.AsSpan(0, entryCount * entrySize)));
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), Crc32.Compute(header.AsSpan(0, headerSize)));
+
+            await WriteSectors(entriesLba, entries);
+            await WriteSectors(headerLba, header);
+        }
+    }
+}

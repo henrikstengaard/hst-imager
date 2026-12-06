@@ -1,0 +1,70 @@
+using System;
+using System.Diagnostics;
+using Hst.Imager.Core.FileSystems.Fat32;
+using Hst.Imager.Core.Helpers;
+
+namespace Hst.Imager.Core.Commands.PartitionCommands;
+
+/// <summary>
+/// Reports progress of resizing a FAT32 file system as data processed of command. Stage changed is called, when a
+/// stage starts.
+/// </summary>
+internal class Fat32ResizeProgressReporter(CommandBase command, Action<string> stageChanged)
+    : IProgress<Fat32ResizeProgress>
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
+
+    private readonly Stopwatch stopwatch = new();
+    private string stage;
+    private TimeSpan lastReported;
+
+    public void Report(Fat32ResizeProgress value)
+    {
+        try
+        {
+            if (stage != value.Stage)
+            {
+                stage = value.Stage;
+                stageChanged(value.Stage);
+            }
+
+            if (value.BytesTotal > 0)
+            {
+                ReportData(value);
+            }
+        }
+        catch (Exception)
+        {
+            // failing to show progress must not stop resizing, which leaves file system damaged
+        }
+    }
+
+    private void ReportData(Fat32ResizeProgress value)
+    {
+        if (value.BytesProcessed == 0)
+        {
+            stopwatch.Restart();
+            lastReported = TimeSpan.Zero;
+        }
+
+        var isComplete = value.BytesProcessed >= value.BytesTotal;
+        var timeElapsed = stopwatch.Elapsed;
+        if (value.BytesProcessed > 0 && !isComplete && timeElapsed - lastReported < Interval)
+        {
+            return;
+        }
+
+        lastReported = timeElapsed;
+
+        var percentComplete = isComplete
+            ? 100
+            : Math.Min(99.9, Math.Round(100d * value.BytesProcessed / value.BytesTotal, 1));
+        var timeRemaining = TimeHelper.CalculateTimeRemaining(percentComplete, timeElapsed);
+        var bytesPerSecond = timeElapsed > TimeSpan.Zero
+            ? Convert.ToInt64(value.BytesProcessed / timeElapsed.TotalSeconds)
+            : 0;
+        command.OnDataProcessed(false, percentComplete, value.BytesProcessed,
+            value.BytesTotal - value.BytesProcessed, value.BytesTotal, timeElapsed, timeRemaining,
+            timeElapsed + timeRemaining, bytesPerSecond);
+    }
+}

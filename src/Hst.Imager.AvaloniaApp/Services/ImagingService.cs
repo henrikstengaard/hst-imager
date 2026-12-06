@@ -8,6 +8,7 @@ using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.GptCommands;
+using Hst.Imager.Core.Commands.PartitionCommands;
 using Hst.Imager.Core.Commands.RdbCommands;
 using Hst.Imager.Core.Commands.RecoveryCommands;
 using Hst.Imager.Core.FileSystems;
@@ -276,20 +277,40 @@ public class ImagingService : IImagingService
             await Run(command);
         }
 
+        // rigid disk block partitions are resized and moved in cylinders, master boot record and guid partition table
+        // partitions in sectors
         async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun)
         {
-            var command = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(), commandHelper,
-                physicalDrives, path, partitionNumber, new Size(resize.Size, Unit.Bytes), null, plan.UseExperimental,
-                dryRun);
-            await RunWithStages(command, x => command.StageChanged += x,
-                $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}");
+            var title = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}";
+            var size = new Size(resize.Size, Unit.Bytes);
+            if (isRdb)
+            {
+                var rdbCommand = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(),
+                    commandHelper, physicalDrives, path, partitionNumber, size, null, plan.UseExperimental, dryRun);
+                await RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
+                return;
+            }
+
+            var command = new PartResizeCommand(_loggerFactory.CreateLogger<PartResizeCommand>(), commandHelper,
+                physicalDrives, plan.TableType, path, partitionNumber, size, null, dryRun);
+            await RunWithStages(command, x => command.StageChanged += x, title);
         }
 
-        async Task MovePartition(int number, int partitionNumber, uint startCylinder, bool checkOnly)
+        async Task MovePartition(int number, int partitionNumber, long startOffset, bool checkOnly)
         {
-            var command = new RdbPartMoveCommand(_loggerFactory.CreateLogger<RdbPartMoveCommand>(), commandHelper,
-                physicalDrives, path, partitionNumber, startCylinder, checkOnly);
-            await RunWithStages(command, x => command.StageChanged += x, $"Move partition #{number}");
+            var title = $"Move partition #{number}";
+            if (isRdb)
+            {
+                var rdbCommand = new RdbPartMoveCommand(_loggerFactory.CreateLogger<RdbPartMoveCommand>(),
+                    commandHelper, physicalDrives, path, partitionNumber, (uint)(startOffset / plan.CylinderSize),
+                    checkOnly);
+                await RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
+                return;
+            }
+
+            var command = new PartMoveCommand(_loggerFactory.CreateLogger<PartMoveCommand>(), commandHelper,
+                physicalDrives, plan.TableType, path, partitionNumber, startOffset / plan.CylinderSize, checkOnly);
+            await RunWithStages(command, x => command.StageChanged += x, title);
         }
 
         async Task ResizeRdb()
@@ -361,8 +382,7 @@ public class ImagingService : IImagingService
 
         // move partitions in planned order, which can use space of deleted and shrunk partitions
         foreach (var move in plan.MovePartitions)
-            await MovePartition(move.Number, GetNumberAfterDelete(move.Number),
-                (uint)(move.StartOffset / plan.CylinderSize), false);
+            await MovePartition(move.Number, GetNumberAfterDelete(move.Number), move.StartOffset, false);
 
         // shrink rigid disk block after deleting, shrinking and moving partitions, which frees space at end of it
         if (plan.ResizeRdbSize.HasValue && plan.IsRdbShrunk)
@@ -834,15 +854,24 @@ public class ImagingService : IImagingService
         return report ?? throw new ImagingException("Recovery operation didn't return a report");
     }
 
-    public async Task<long> GetMinPartitionSizeAsync(string path, bool byteswap, int partitionNumber,
-        CancellationToken cancellationToken)
+    public async Task<long> GetMinPartitionSizeAsync(string path, bool byteswap, PartitionTableType tableType,
+        int partitionNumber, CancellationToken cancellationToken)
     {
         // calculated in background without cache, so it doesn't use same cache files as running tasks
         var physicalDrives = await GetPhysicalDrivesAsync();
         using var commandHelper = new CommandHelper(_loggerFactory.CreateLogger<ICommandHelper>(),
             _appState.IsAdministrator, _appState.Settings.SparseFiles, false, _appState.Settings.CacheType);
-        var command = new RdbPartMinSizeCommand(_loggerFactory.CreateLogger<RdbPartMinSizeCommand>(), commandHelper,
-            physicalDrives, string.Concat(byteswap ? "+bs:" : string.Empty, path), partitionNumber);
+        var mediaPath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        if (tableType == PartitionTableType.RigidDiskBlock)
+        {
+            var rdbCommand = new RdbPartMinSizeCommand(_loggerFactory.CreateLogger<RdbPartMinSizeCommand>(),
+                commandHelper, physicalDrives, mediaPath, partitionNumber);
+            ThrowIfFaulted(await rdbCommand.Execute(cancellationToken));
+            return rdbCommand.MinSize;
+        }
+
+        var command = new PartMinSizeCommand(_loggerFactory.CreateLogger<PartMinSizeCommand>(), commandHelper,
+            physicalDrives, tableType, mediaPath, partitionNumber);
         ThrowIfFaulted(await command.Execute(cancellationToken));
         return command.MinSize;
     }

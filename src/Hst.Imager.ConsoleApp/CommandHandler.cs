@@ -20,6 +20,7 @@ namespace Hst.Imager.ConsoleApp
     using Core.Models;
     using Hst.Core;
     using Core.Commands.MbrCommands;
+    using Core.Commands.PartitionCommands;
     using Core.Commands.RdbCommands;
     using Core.Commands.RecoveryCommands;
     using Hst.Amiga.RigidDiskBlocks.Recovery;
@@ -524,6 +525,29 @@ namespace Hst.Imager.ConsoleApp
             using var commandHelper = GetCommandHelper();
             await Execute(new MbrInitCommand(GetLogger<MbrInitCommand>(), commandHelper,
                 await GetPhysicalDrives(), path));
+        }
+
+        public static async Task PartMove(PartitionTableType tableType, string path, int partitionNumber,
+            long startSector)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new PartMoveCommand(GetLogger<PartMoveCommand>(), commandHelper,
+                await GetPhysicalDrives(), tableType, path, partitionNumber, startSector));
+        }
+
+        public static async Task PartResize(PartitionTableType tableType, string path, int partitionNumber,
+            string size, long? startSector, bool dryRun)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new PartResizeCommand(GetLogger<PartResizeCommand>(), commandHelper,
+                await GetPhysicalDrives(), tableType, path, partitionNumber, ParseSize(size), startSector, dryRun));
+        }
+
+        public static async Task PartMinSize(PartitionTableType tableType, string path, int partitionNumber)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new PartMinSizeCommand(GetLogger<PartMinSizeCommand>(), commandHelper,
+                await GetPhysicalDrives(), tableType, path, partitionNumber));
         }
 
         public static async Task MbrPartAdd(string path, string type, string size, long? startSector, bool active)

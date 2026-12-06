@@ -274,6 +274,66 @@ hst.imager mbr part format 4gb.vhd 1 PC --file-system exfat --cluster-size 64kb
 
 Cluster size is only supported for FAT32 and exFAT file systems. If cluster size is not specified, optimal cluster size is calculated from partition size.
 
+## Move partition in Master Boot Record or Guid Partition Table
+
+Moves a primary partition in Master Boot Record or a partition in Guid Partition Table to a new start sector keeping its size. Partition data is copied to the new position and partitions with FAT32 file system are updated with the new start sector. The same command is available for Guid Partition Table as `gpt part move`.
+
+**Backup important data before moving a partition. If moving is interrupted, e.g. by a power loss, data in the partition can be lost.**
+
+Example of displaying usage for moving a partition in Master Boot Record:
+```
+hst.imager mbr part move
+```
+
+Example of moving partition number 1 to start at sector 4096 in Master Boot Record on a 4GB vhd image file:
+```
+hst.imager mbr part move 4gb.vhd 1 4096
+```
+
+Example of moving partition number 2 to start at sector 2097152 in Guid Partition Table on a 4GB vhd image file:
+```
+hst.imager gpt part move 4gb.vhd 2 2097152
+```
+
+## Resize partition in Master Boot Record or Guid Partition Table
+
+Expands or shrinks a partition with FAT32 file system in Master Boot Record or Guid Partition Table including its file system. Files are kept and relocated, if they are in the area cut off when shrinking. Expanding a FAT32 file system beyond the size its file allocation table has room for expands the file allocation table, which renumbers all clusters without moving data. The same command is available for Guid Partition Table as `gpt part resize`.
+
+**Backup important data before resizing a partition. If resizing is interrupted, e.g. by a power loss, data in the partition can be lost.**
+
+The FAT32 file system is checked for errors before it's resized. Use chkdsk or fsck.vfat to repair file systems with errors. Cluster size is kept, so a FAT32 file system must have at least 65525 clusters and at most 268435445 clusters after resizing.
+
+Size is rounded up to whole sectors and must fit in free space up to next partition or end of disk. Size `*` uses all of it.
+
+Example of displaying usage for resizing a partition in Master Boot Record:
+```
+hst.imager mbr part resize
+```
+
+Example of checking, if partition number 1 can be resized to 500MB without changing it in Master Boot Record on a 4GB vhd image file:
+```
+hst.imager mbr part resize 4gb.vhd 1 500mb --dry-run
+```
+
+Example of expanding partition number 1 to use all free space after it in Master Boot Record on a 4GB vhd image file:
+```
+hst.imager mbr part resize 4gb.vhd 1 *
+```
+
+Example of resizing partition number 2 to 1GB and moving it to start at sector 2097152 in Guid Partition Table on a 4GB vhd image file:
+```
+hst.imager gpt part resize 4gb.vhd 2 1gb --start-sector 2097152
+```
+
+## Calculate min size of partition in Master Boot Record or Guid Partition Table
+
+Calculates the min size a partition with FAT32 file system in Master Boot Record or Guid Partition Table can be resized to without changing it. The file system is checked, which can take a while for large partitions. A partition resized to its min size has little or no free space left. The same command is available for Guid Partition Table as `gpt part min-size`.
+
+Example of calculating min size of partition number 1 in Master Boot Record on a 4GB vhd image file:
+```
+hst.imager mbr part min-size 4gb.vhd 1
+```
+
 ## Read Rigid Disk Block information
 
 Reads Rigid Disk Block from sector 0-15 and displays a table with partitions.

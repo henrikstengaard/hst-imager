@@ -71,6 +71,9 @@
             partCommand.Add(CreateMbrPartExport());
             partCommand.Add(CreateMbrPartImport());
             partCommand.Add(CreateMbrPartClone());
+            partCommand.Add(PartCommandFactory.CreatePartMove(Core.Commands.PartitionTableType.MasterBootRecord));
+            partCommand.Add(PartCommandFactory.CreatePartResize(Core.Commands.PartitionTableType.MasterBootRecord));
+            partCommand.Add(PartCommandFactory.CreatePartMinSize(Core.Commands.PartitionTableType.MasterBootRecord));
 
             return partCommand;
         }
