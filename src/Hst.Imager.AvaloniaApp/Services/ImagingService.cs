@@ -787,6 +787,13 @@ public class ImagingService : IImagingService
             new FsSalvageCommand(_loggerFactory.CreateLogger<FsSalvageCommand>(), commandHelper, physicalDrives,
                 GetRecoveryPath(path, byteswap), outputPath, uaeMetadata, salvageOrphans, logPath));
 
+    public Task<RecoveryReport> FullScanAsync(string path, bool byteswap, string logPath,
+        IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
+        RecoverAsync("Scanning partition tables and file systems", progress, details, cancellationToken,
+            (commandHelper, physicalDrives) =>
+                new FullScanCommand(_loggerFactory.CreateLogger<FullScanCommand>(), commandHelper,
+                    physicalDrives, GetRecoveryPath(path, byteswap), logPath));
+
     public Task<RecoveryReport> FullRepairAsync(string path, RecoveryMode rdbMode, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Repairing partition tables and file systems", progress, details, cancellationToken,

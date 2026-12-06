@@ -55,6 +55,23 @@ public class GivenRecoveryCommandParser
     }
 
     [Fact]
+    public void When_ParsingFullScan_Then_PathAndRecoveryLogAreParsed()
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse recovery full scan command
+        var parseResult = rootCommand.Parse(["recovery", "scan", "disk.img", "--recovery-log", "scan.log"]);
+
+        // assert - no errors and path and recovery log are parsed
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal("scan", parseResult.CommandResult.Command.Name);
+        Assert.Equal("recovery", parseResult.CommandResult.Command.Parents.OfType<Command>().First().Name);
+        Assert.Equal("disk.img", GetArgument(parseResult, "Path"));
+        Assert.Equal("scan.log", GetOption<string>(parseResult, "--recovery-log"));
+    }
+
+    [Fact]
     public void When_ParsingFullRepair_Then_PathModeAndYesAreParsed()
     {
         // arrange - create root command

@@ -15,32 +15,46 @@
       <!-- Partition layout of disk same as info view -->
       <views:MediaPartitionLayoutView DataContext="{Binding SourceLayout}" />
 
-      <!-- Operation -->
-      <StackPanel Orientation="Horizontal" Spacing="5">
-        <ia:Icon Value="fa-kit-medical" Classes="field-icon" />
-        <TextBlock Classes="field-label" Text="Operation" />
-      </StackPanel>
-      <ComboBox ItemsSource="{Binding OperationOptions}"
-                SelectedItem="{Binding SelectedOperation}"
-                DisplayMemberBinding="{Binding Title}"
-                HorizontalAlignment="Stretch" />
-      <TextBlock Text="{Binding SelectedOperation.Description}" TextWrapping="Wrap" Opacity="0.8" />
+      <!-- Action and target type -->
+      <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto">
+        <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="5" Margin="0,0,0,8">
+          <ia:Icon Value="fa-kit-medical" Classes="field-icon" />
+          <TextBlock Classes="field-label" Text="Action" />
+        </StackPanel>
+        <ComboBox Grid.Row="1" Grid.Column="0" Margin="0,0,4,0"
+                  ItemsSource="{Binding ActionOptions}"
+                  SelectedItem="{Binding SelectedAction}"
+                  DisplayMemberBinding="{Binding Title}"
+                  HorizontalAlignment="Stretch" />
+        <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="5" Margin="4,0,0,8">
+          <ia:Icon Value="fa-crosshairs" Classes="field-icon" />
+          <TextBlock Classes="field-label" Text="Target" />
+        </StackPanel>
+        <ComboBox Grid.Row="1" Grid.Column="1" Margin="4,0,0,0"
+                  ItemsSource="{Binding TargetTypeOptions}"
+                  SelectedItem="{Binding SelectedTargetType}"
+                  DisplayMemberBinding="{Binding Title}"
+                  HorizontalAlignment="Stretch" />
+      </Grid>
+      <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Opacity="0.8" />
 
       <Border Classes="warning" IsVisible="{Binding IsRepair}">
         <TextBlock TextWrapping="Wrap"
                    Text="Repair writes changes to the disk and can potentially corrupt the partition table or file system further. Only repair a backup of the disk or image file." />
       </Border>
 
-      <!-- Target: disk, partition table or partition available for operation -->
-      <StackPanel Orientation="Horizontal" Spacing="5">
-        <ia:Icon Value="fa-crosshairs" Classes="field-icon" />
-        <TextBlock Classes="field-label" Text="Target" />
+      <!-- Partition table or partition available for target type -->
+      <StackPanel Spacing="8" IsVisible="{Binding IsTargetSelectable}">
+        <StackPanel Orientation="Horizontal" Spacing="5">
+          <ia:Icon Value="fa-table-list" Classes="field-icon" />
+          <TextBlock Classes="field-label" Text="{Binding TargetLabel}" />
+        </StackPanel>
+        <ComboBox ItemsSource="{Binding TargetOptions}"
+                  SelectedItem="{Binding SelectedTarget}"
+                  DisplayMemberBinding="{Binding Title}"
+                  PlaceholderText="{Binding TargetPlaceholder}"
+                  HorizontalAlignment="Stretch" />
       </StackPanel>
-      <ComboBox ItemsSource="{Binding TargetOptions}"
-                SelectedItem="{Binding SelectedTarget}"
-                DisplayMemberBinding="{Binding Title}"
-                PlaceholderText="{Binding TargetPlaceholder}"
-                HorizontalAlignment="Stretch" />
       <TextBlock Text="{Binding TargetHint}" TextWrapping="Wrap" Opacity="0.7" FontSize="12" />
 
       <!-- Rigid disk block repair mode -->

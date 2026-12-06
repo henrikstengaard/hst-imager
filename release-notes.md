@@ -12,6 +12,7 @@ Hst Imager Gui:
 - Add recovery page for scanning and repairing partition tables (RDB, GPT and MBR scan) and Amiga file systems (FFS, PFS3 and SFS) and salvaging directories and files from Amiga file systems to a directory with UAE metadata. A detailed log is written next to the image file or in the home directory for physical disks.
 - Add collapsable details panel to progress showing recovery log messages appended while recovery is running and after it completes.
 - Add full repair to recovery page repairing partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
+- Select action (scan, repair or salvage) and target (disk, partition tables or file system) in recovery page, followed by partition table or partition. Disk target scans or repairs partition tables and file systems in all Rigid Disk Block partitions.
 - Read disk again after repairing in recovery page, so repaired partition tables and partitions can be selected.
 - Add partitions in PiStorm Rigid Disk Blocks to targets for scanning, repairing and salvaging file systems in recovery page.
 - Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
@@ -28,6 +29,7 @@ Hst Imager console:
 - File systems in amiga hunk format (68k) are preferred when finding file systems in media containing file systems for multiple platforms, e.g. SFS.lha with SmartFilesystem for AmigaOS 3.x and AmigaOS 4.
 - Add recovery command with partition table scan and repair (RDB, GPT and MBR scan) and file system scan, repair and salvage (FFS, PFS3 and SFS) sub commands. A detailed log is written next to the image file or in the home directory for physical drives. Repair asks to confirm repair, unless --yes is set. Salvage writes UAEFSDB or UAE metafiles.
 - Add recovery repair command for full repair of partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
+- Add recovery scan command for full scan of partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
 - Add rdb part resize command to expand or shrink a partition in Rigid Disk Block including its file system (DOS\0-7, PFS3 and SFS0).
 - Add rdb part min-size command to calculate the min size a partition in Rigid Disk Block can be resized to.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.

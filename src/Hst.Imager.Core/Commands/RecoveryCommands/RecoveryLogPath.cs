@@ -48,6 +48,7 @@ public static class RecoveryLogPath
         RecoveryOperation.FileSystemRepair => "fs-repair",
         RecoveryOperation.FileSystemSalvage => "fs-salvage",
         RecoveryOperation.FullRepair => "full-repair",
+        RecoveryOperation.FullScan => "full-scan",
         _ => "recovery"
     };
 
