@@ -96,7 +96,10 @@ public class Fat32FsInfoUpdatingStream(Stream stream) : Stream
             {
                 try
                 {
-                    Fat32Resizer.UpdateFreeClusters(stream, 0, CancellationToken.None).GetAwaiter().GetResult();
+                    // update runs on thread pool without synchronization context, so waiting for it can't deadlock,
+                    // when file system is disposed on a thread with a synchronization context like a ui thread
+                    Task.Run(() => Fat32Resizer.UpdateFreeClusters(stream, 0, CancellationToken.None))
+                        .GetAwaiter().GetResult();
                 }
                 catch (Exception)
                 {

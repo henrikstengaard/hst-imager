@@ -19,6 +19,7 @@
         private readonly int retries;
         private readonly bool force;
         private readonly System.Timers.Timer timer;
+        private readonly object dataProcessedLock = new();
         private DataProcessedEventArgs dataProcessedEventArgs;
 
         public event EventHandler<DataProcessedEventArgs> DataProcessed;
@@ -40,15 +41,22 @@
             dataProcessedEventArgs = null;
         }
         
+        /// <summary>
+        /// Send latest data processed. Data processed is taken and sent within a lock, so data processed taken by
+        /// timer thread is sent before final data processed, which is sent before copy returns.
+        /// </summary>
         private void SendDataProcessed(object sender, EventArgs args)
         {
-            if (dataProcessedEventArgs == null)
+            lock (dataProcessedLock)
             {
-                return;
-            }
+                var eventArgs = Interlocked.Exchange(ref dataProcessedEventArgs, null);
+                if (eventArgs == null)
+                {
+                    return;
+                }
 
-            DataProcessed?.Invoke(this, dataProcessedEventArgs);
-            dataProcessedEventArgs = null;
+                DataProcessed?.Invoke(this, eventArgs);
+            }
         }
 
         /// <summary>
@@ -262,8 +270,9 @@
         private void OnDataProcessed(bool indeterminate, double percentComplete, long bytesProcessed, long bytesRemaining, long bytesTotal,
             TimeSpan timeElapsed, TimeSpan timeRemaining, TimeSpan timeTotal, long bytesPerSecond)
         {
-            dataProcessedEventArgs = new DataProcessedEventArgs(indeterminate, percentComplete, bytesProcessed,
-                bytesRemaining, bytesTotal, timeElapsed, timeRemaining, timeTotal, bytesPerSecond);
+            Interlocked.Exchange(ref dataProcessedEventArgs, new DataProcessedEventArgs(indeterminate,
+                percentComplete, bytesProcessed, bytesRemaining, bytesTotal, timeElapsed, timeRemaining, timeTotal,
+                bytesPerSecond));
                         
             if (percentComplete >= 100)
             {

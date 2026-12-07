@@ -44,6 +44,7 @@ Hst Imager console:
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 - Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
+- Fix read, write, convert, compare and rdb part move commands rarely failing after copying all data with an error, that bytes processed is not equal to size, when a progress update was delayed.
 
 ## v1.0
 

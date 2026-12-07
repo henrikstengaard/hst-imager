@@ -78,6 +78,12 @@ public abstract class BasicPartitionTable
     protected abstract Task WriteEntry(BasicPartition partition, long startSector, long endSector);
 
     /// <summary>
+    /// Partition table has an entry for partition, which can be changed. Checked before partition data is moved, so
+    /// partition table can be updated after moving it.
+    /// </summary>
+    public abstract Task<bool> HasEntry(BasicPartition partition);
+
+    /// <summary>
     /// Range is within usable sectors and doesn't overlap other partitions than partition or reserved ranges.
     /// </summary>
     public bool IsAvailable(BasicPartition partition, long startSector, long endSector) =>
@@ -186,12 +192,14 @@ public abstract class BasicPartitionTable
                 firstUsableSector, lastUsableSector, partitions, reservedRanges, geometry));
         }
 
-        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
-        {
-            var sector = await ReadSectors(0, 1);
+        public override async Task<bool> HasEntry(BasicPartition partition) =>
+            FindEntry(await ReadSectors(0, 1), partition) >= 0;
 
-            // find primary partition entry with start and size of partition
-            var entryOffset = -1;
+        /// <summary>
+        /// Find offset of primary partition entry with start and size of partition or -1, if not found.
+        /// </summary>
+        private static int FindEntry(byte[] sector, BasicPartition partition)
+        {
             for (var i = 0; i < 4; i++)
             {
                 var offset = 0x1be + i * 16;
@@ -200,11 +208,17 @@ public abstract class BasicPartitionTable
                     BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]) == partition.StartSector &&
                     BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]) == partition.Sectors)
                 {
-                    entryOffset = offset;
-                    break;
+                    return offset;
                 }
             }
 
+            return -1;
+        }
+
+        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
+        {
+            var sector = await ReadSectors(0, 1);
+            var entryOffset = FindEntry(sector, partition);
             if (entryOffset < 0)
             {
                 throw new IOException($"Master Boot Record partition entry for partition {partition.Number} not found");
@@ -274,6 +288,47 @@ public abstract class BasicPartitionTable
                 identities));
         }
 
+        public override async Task<bool> HasEntry(BasicPartition partition)
+        {
+            var primaryHeader = await ReadSectors(1, 1);
+            var (entries, entryCount, entrySize, _) = await ReadEntries(primaryHeader);
+            return FindEntry(entries, entryCount, entrySize, partition) >= 0;
+        }
+
+        /// <summary>
+        /// Read partition entries of header.
+        /// </summary>
+        private async Task<(byte[] Entries, int EntryCount, int EntrySize, long EntriesLba)> ReadEntries(
+            byte[] header)
+        {
+            var entriesLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(72));
+            var entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(80));
+            var entrySize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84));
+            var entriesSectors = ((long)entryCount * entrySize + SectorSize - 1) / SectorSize;
+            return (await ReadSectors(entriesLba, (int)entriesSectors), entryCount, entrySize, entriesLba);
+        }
+
+        /// <summary>
+        /// Find offset of partition entry with unique partition guid, first and last sector of partition or -1, if
+        /// not found. Sectors are matched too, as cloned disks can have partitions with same unique partition guid.
+        /// </summary>
+        private int FindEntry(byte[] entries, int entryCount, int entrySize, BasicPartition partition)
+        {
+            var identity = identities[partition.Number];
+            for (var i = 0; i < entryCount; i++)
+            {
+                var entry = entries.AsSpan(i * entrySize, entrySize);
+                if (new Guid(entry.Slice(16, 16)) == identity &&
+                    (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]) == partition.StartSector &&
+                    (long)BinaryPrimitives.ReadUInt64LittleEndian(entry[40..]) == partition.EndSector)
+                {
+                    return i * entrySize;
+                }
+            }
+
+            return -1;
+        }
+
         protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
         {
             var primaryHeader = await ReadSectors(1, 1);
@@ -295,24 +350,8 @@ public abstract class BasicPartitionTable
             long endSector)
         {
             var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
-            var entriesLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(72));
-            var entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(80));
-            var entrySize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84));
-            var entriesSectors = ((long)entryCount * entrySize + SectorSize - 1) / SectorSize;
-
-            var entries = await ReadSectors(entriesLba, (int)entriesSectors);
-            var identity = identities[partition.Number];
-
-            var entryOffset = -1;
-            for (var i = 0; i < entryCount; i++)
-            {
-                if (new Guid(entries.AsSpan(i * entrySize + 16, 16)) == identity)
-                {
-                    entryOffset = i * entrySize;
-                    break;
-                }
-            }
-
+            var (entries, entryCount, entrySize, entriesLba) = await ReadEntries(header);
+            var entryOffset = FindEntry(entries, entryCount, entrySize, partition);
             if (entryOffset < 0)
             {
                 throw new IOException(

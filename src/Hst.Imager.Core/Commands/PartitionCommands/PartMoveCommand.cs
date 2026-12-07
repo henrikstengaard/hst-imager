@@ -67,7 +67,7 @@ public class PartMoveCommand : BasicPartitionCommandBase
         }
 
         var table = tableResult.Value;
-        var partitionResult = GetPartition(table, _partitionNumber);
+        var partitionResult = await GetPartition(table, _partitionNumber);
         if (partitionResult.IsFaulted)
         {
             return new Result(partitionResult.Error);

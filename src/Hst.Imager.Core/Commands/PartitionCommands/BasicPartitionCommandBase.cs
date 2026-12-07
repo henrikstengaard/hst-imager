@@ -46,7 +46,11 @@ public abstract class BasicPartitionCommandBase : CommandBase
         StageChanged?.Invoke(this, stage);
     }
 
-    protected static Result<BasicPartition> GetPartition(BasicPartitionTable table, int partitionNumber)
+    /// <summary>
+    /// Get partition, which can be moved and resized. Partition table entry of partition is found before anything is
+    /// changed, so partition table can be updated after data is moved.
+    /// </summary>
+    protected async Task<Result<BasicPartition>> GetPartition(BasicPartitionTable table, int partitionNumber)
     {
         if (partitionNumber < 1 || partitionNumber > table.Partitions.Count)
         {
@@ -54,10 +58,16 @@ public abstract class BasicPartitionCommandBase : CommandBase
         }
 
         var partition = table.Partitions[partitionNumber - 1];
-        return partition.CanChange
+        if (!partition.CanChange)
+        {
+            return new Result<BasicPartition>(new Error(
+                $"Partition number '{partitionNumber}' is a logical partition, only primary partitions can be moved and resized"));
+        }
+
+        return await table.HasEntry(partition)
             ? new Result<BasicPartition>(partition)
             : new Result<BasicPartition>(new Error(
-                $"Partition number '{partitionNumber}' is a logical partition, only primary partitions can be moved and resized"));
+                $"{TableName} partition entry for partition number '{partitionNumber}' not found"));
     }
 
     /// <summary>
@@ -78,7 +88,11 @@ public abstract class BasicPartitionCommandBase : CommandBase
 
         if (Math.Abs(destOffset - srcOffset) < size)
         {
-            token.ThrowIfCancellationRequested();
+            if (token.IsCancellationRequested)
+            {
+                return new Result(new Error("Cancelled"));
+            }
+
             token = CancellationToken.None;
         }
 

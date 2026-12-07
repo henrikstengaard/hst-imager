@@ -77,7 +77,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
         }
 
         var table = tableResult.Value;
-        var partitionResult = GetPartition(table, _partitionNumber);
+        var partitionResult = await GetPartition(table, _partitionNumber);
         if (partitionResult.IsFaulted)
         {
             return new Result(partitionResult.Error);
@@ -152,7 +152,11 @@ public class PartResizeCommand : BasicPartitionCommandBase
             return new Result();
         }
 
-        token.ThrowIfCancellationRequested();
+        // last chance to cancel, as resizing and moving can't be cancelled once started
+        if (token.IsCancellationRequested)
+        {
+            return new Result(new Error("Cancelled"));
+        }
 
         // shrinking resizes file system before moving it, so less data is moved. expanding moves file system before
         // resizing it, as resized file system uses space at new position. partition table is updated after each

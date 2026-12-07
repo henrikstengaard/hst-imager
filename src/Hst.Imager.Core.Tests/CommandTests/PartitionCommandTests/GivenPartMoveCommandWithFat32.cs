@@ -1,9 +1,12 @@
 using System;
+using System.Buffers.Binary;
+using System.IO;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.PartitionCommands;
+using Hst.Imager.Core.Commands.RecoveryCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -17,6 +20,47 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
         long startSector, int partitionNumber = 1, bool checkOnly = false) =>
         new PartMoveCommand(new NullLogger<PartMoveCommand>(), testCommandHelper, [], tableType, path,
             partitionNumber, startSector, checkOnly).Execute(default);
+
+    /// <summary>
+    /// Set unique partition guid of second guid partition table entry to unique partition guid of first entry like
+    /// a cloned partition. Primary and backup partition entries and their checksums are updated.
+    /// </summary>
+    private static async Task SetSameUniquePartitionGuid(TestCommandHelper testCommandHelper, string path)
+    {
+        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+
+        async Task<byte[]> ReadSectors(long sector, int count)
+        {
+            var bytes = new byte[count * SectorSize];
+            stream.Seek(sector * SectorSize, SeekOrigin.Begin);
+            await stream.ReadExactlyAsync(bytes);
+            return bytes;
+        }
+
+        var primaryHeader = await ReadSectors(1, 1);
+        var backupLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(primaryHeader.AsSpan(32));
+        foreach (var headerLba in new[] { 1L, backupLba })
+        {
+            var header = await ReadSectors(headerLba, 1);
+            var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
+            var entriesLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(72));
+            var entryCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(80));
+            var entrySize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84));
+            var entries = await ReadSectors(entriesLba, entryCount * entrySize / SectorSize);
+
+            entries.AsSpan(16, 16).CopyTo(entries.AsSpan(entrySize + 16, 16));
+
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(88), Crc32.Compute(entries));
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), Crc32.Compute(header.AsSpan(0, headerSize)));
+
+            stream.Seek(entriesLba * SectorSize, SeekOrigin.Begin);
+            await stream.WriteAsync(entries);
+            stream.Seek(headerLba * SectorSize, SeekOrigin.Begin);
+            await stream.WriteAsync(header);
+        }
+    }
 
     [Theory]
     [InlineData(PartitionTableType.MasterBootRecord, 20000)]
@@ -159,5 +203,31 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
         Assert.Contains("FAT32", result.Error.Message);
         var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
         Assert.Equal(StartSector, startSector);
+    }
+
+    [Fact]
+    public async Task When_MovingGptPartitionWithSameUniqueGuidAsOtherPartition_Then_OnlyPartitionIsMoved()
+    {
+        // arrange - guid partition table disk with two fat32 partitions with same unique partition guid
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var secondStartSector = StartSector + 64.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 240.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize),
+            (secondStartSector, 40.MB() / SectorSize));
+        var data = CreateFileData(1024 * 1024, 1);
+        await WriteFile(testCommandHelper, path, tableType, "file.bin", data, 2);
+        await SetSameUniquePartitionGuid(testCommandHelper, path);
+        var newStartSector = StartSector + 120.MB() / SectorSize;
+
+        // act - move second partition
+        var result = await Move(testCommandHelper, path, tableType, newStartSector, 2);
+
+        // assert - second partition is moved and first partition is unchanged
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal((StartSector, secondStartSector - 1), await ReadPartition(testCommandHelper, path, tableType, 1));
+        Assert.Equal(newStartSector, (await ReadPartition(testCommandHelper, path, tableType, 2)).StartSector);
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin", 2));
+        await CheckFileSystem(testCommandHelper, path, tableType, 1);
     }
 }
