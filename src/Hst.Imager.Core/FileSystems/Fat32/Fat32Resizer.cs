@@ -196,6 +196,25 @@ public static class Fat32Resizer
         return new Result();
     }
 
+    /// <summary>
+    /// Update free cluster count and next free cluster in file system info sector and its backup from file allocation
+    /// table, e.g. after files are written by a file system implementation, which doesn't maintain them.
+    /// </summary>
+    public static async Task<Result> UpdateFreeClusters(Stream stream, long offset, CancellationToken token)
+    {
+        var layoutResult = await Fat32Layout.Read(stream, offset, token);
+        if (layoutResult.IsFaulted)
+        {
+            return new Result(layoutResult.Error);
+        }
+
+        var layout = layoutResult.Value;
+        var fat = await ReadFat(stream, offset, layout, token);
+        await UpdateFsInfo(stream, offset, layout, fat);
+        await stream.FlushAsync(CancellationToken.None);
+        return new Result();
+    }
+
     private static async Task<Result<FileSystemState>> ReadState(Stream stream, long offset,
         IProgress<Fat32ResizeProgress> progress, CancellationToken token)
     {

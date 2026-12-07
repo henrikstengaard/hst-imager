@@ -9,6 +9,7 @@ using DiscUtils.ExFat;
 using DiscUtils.Fat;
 using DiscUtils.Ntfs;
 using DiscUtils.Partitions;
+using DiscUtils.Streams;
 using Hst.Amiga.FileSystems;
 using Hst.Amiga.FileSystems.FastFileSystem;
 using Hst.Amiga.FileSystems.Pfs3;
@@ -16,6 +17,7 @@ using Hst.Amiga.FileSystems.SmartFileSystem;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Core;
 using Hst.Core.Extensions;
+using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
 
@@ -143,7 +145,10 @@ public partial class VolumeMounter(Action<string> debugMessage = null)
 
         if (FatFileSystem.Detect(stream))
         {
-            return new Result<IFileSystem>(new FatFileSystem(stream));
+            // DiscUtils doesn't update free clusters in FAT32 file system info sector, which stream does, when file
+            // system disposes it after being changed
+            return new Result<IFileSystem>(new FatFileSystem(new Fat32FsInfoUpdatingStream(stream),
+                Ownership.Dispose));
         }
 
         if (ExFatFileSystem.Detect(stream))

@@ -43,6 +43,7 @@ Hst Imager console:
 - Fix fs copy and move commands failing, when source and destination are different Rigid Disk Block partitions in the same image file or physical drive.
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
+- Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
 
 ## v1.0
 
