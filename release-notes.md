@@ -18,6 +18,7 @@ Hst Imager Gui:
 - Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
 - Add moving existing Rigid Disk Block partitions to partition page by dragging them or using cut and paste. New and existing partitions can be moved over other partitions, if there's room for them on the other side.
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with FAT32 file system to partition page.
+- Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 
 Hst Imager console:
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.
@@ -41,6 +42,7 @@ Hst Imager console:
 - Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.
 - Fix fs copy and move commands failing, when source and destination are different Rigid Disk Block partitions in the same image file or physical drive.
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
+- Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 
 ## v1.0
 

@@ -1,4 +1,6 @@
-﻿using System.Linq;
+﻿using System.IO;
+using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using DiscUtils.Fat;
 using DiscUtils.Partitions;
@@ -136,5 +138,52 @@ public class GivenFat32Formatter
         var files = fatFileSystem.GetFiles(string.Empty).ToList();
         Assert.Empty(dirs);
         Assert.Empty(files);
+    }
+
+    [Theory]
+    [InlineData("PART1", "PART1      ", true)]
+    [InlineData("UNITTEST123", "UNITTEST123", true)]
+    [InlineData("", "NO NAME    ", false)]
+    public async Task WhenFormatPartitionThenVolumeLabelInBootSectorAndRootDirectoryArePaddedWithSpaces(
+        string volumeLabel, string expectedLabel, bool expectRootDirectoryEntry)
+    {
+        // arrange - blank stream of disk size with fat32 partition
+        await using var stream = new BlockMemoryStream();
+        stream.SetLength(DiskSize1Gb);
+        var disk = new DiscUtils.Raw.Disk(stream, Ownership.None);
+        BiosPartitionTable.Initialize(disk);
+        var biosPartitionTable = new BiosPartitionTable(disk);
+        var partitionIndex = biosPartitionTable.CreatePrimaryBySector(1,
+            (disk.Capacity / disk.SectorSize) - 1,
+            BiosPartitionTypes.Fat32Lba, true);
+        var partition = biosPartitionTable.Partitions[partitionIndex];
+        var partitionOffset = partition.FirstSector * 512;
+
+        // act - fat32 format partition
+        await Fat32Formatter.FormatPartition(stream, partitionOffset, partition.SectorCount * 512, 512,
+            disk.Geometry.Value.SectorsPerTrack, disk.Geometry.Value.HeadsPerCylinder, volumeLabel, 4096);
+
+        // assert - boot sector and backup boot sector contain volume label padded with spaces
+        foreach (var bootSectorOffset in new[] { partitionOffset, partitionOffset + 6 * 512 })
+        {
+            var bootSectorBytes = stream.Blocks[bootSectorOffset];
+            Assert.Equal(expectedLabel, Encoding.ASCII.GetString(bootSectorBytes, 0x47, 11));
+        }
+
+        // assert - first entry in root directory is volume label entry with same label as boot sector
+        var fatSize = Fat32Formatter.CalculateFatSizeSectors((uint)partition.SectorCount, 32, 8, 2, 512);
+        var rootDirectoryOffset = partitionOffset + (32 + 2 * fatSize) * 512;
+        var rootDirectoryBytes = new byte[32];
+        stream.Seek(rootDirectoryOffset, SeekOrigin.Begin);
+        stream.ReadExactly(rootDirectoryBytes);
+        if (expectRootDirectoryEntry)
+        {
+            Assert.Equal(expectedLabel, Encoding.ASCII.GetString(rootDirectoryBytes, 0, 11));
+            Assert.Equal(8, rootDirectoryBytes[0xb]);
+        }
+        else
+        {
+            Assert.All(rootDirectoryBytes, b => Assert.Equal(0, b));
+        }
     }
 }
