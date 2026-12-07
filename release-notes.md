@@ -34,7 +34,7 @@ Hst Imager console:
 - Add recovery scan command for full scan of partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
 - Add rdb part resize command to expand or shrink a partition in Rigid Disk Block including its file system (DOS\0-7, PFS3 and SFS0).
 - Add rdb part min-size command to calculate the min size a partition in Rigid Disk Block can be resized to.
-- Add mbr part move and gpt part move commands to move a partition in Master Boot Record or Guid Partition Table, updating FAT32 file system with new start sector.
+- Add mbr part move and gpt part move commands to move a partition with FAT32 file system in Master Boot Record or Guid Partition Table, updating FAT32 file system with new start sector.
 - Add mbr part resize and gpt part resize commands to expand or shrink a partition in Master Boot Record or Guid Partition Table including its FAT32 file system.
 - Add mbr part min-size and gpt part min-size commands to calculate the min size a partition with FAT32 file system can be resized to.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.

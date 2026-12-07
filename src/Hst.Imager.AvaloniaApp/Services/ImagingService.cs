@@ -221,13 +221,19 @@ public class ImagingService : IImagingService
         var shrinkPartitions = plan.ResizePartitions.Where(x => !x.IsExpanded).ToList();
         var expandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
 
-        // file systems are checked when shrinking partitions, so only partitions, which aren't shrunk, are checked
+        // master boot record and guid partition table partitions to expand are checked before anything is changed, as
+        // FAT32 file system might not support new size
+        var checkExpandPartitions = isRdb ? [] : expandPartitions;
+
+        // file systems are checked when shrinking and expanding partitions, so only partitions, which aren't shrunk or
+        // expanded, are checked
         var checkPartitionNumbers = plan.MovePartitions.Select(x => x.Number).Distinct()
-            .Where(x => shrinkPartitions.All(s => s.Number != x)).ToList();
+            .Where(x => shrinkPartitions.All(s => s.Number != x) && checkExpandPartitions.All(e => e.Number != x))
+            .ToList();
 
         var steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
-                    shrinkPartitions.Count * 2 + expandPartitions.Count +
+                    shrinkPartitions.Count * 2 + expandPartitions.Count + checkExpandPartitions.Count +
                     checkPartitionNumbers.Count + plan.MovePartitions.Count +
                     plan.UpdateFileSystems.Count +
                     plan.DeleteFileSystemNumbers.Count + plan.AddFileSystems.Count * 2 + rdbDosTypes.Count +
@@ -279,7 +285,8 @@ public class ImagingService : IImagingService
 
         // rigid disk block partitions are resized and moved in cylinders, master boot record and guid partition table
         // partitions in sectors
-        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun)
+        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun,
+            bool checkOnly = false)
         {
             var title = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}";
             var size = new Size(resize.Size, Unit.Bytes);
@@ -292,7 +299,7 @@ public class ImagingService : IImagingService
             }
 
             var command = new PartResizeCommand(_loggerFactory.CreateLogger<PartResizeCommand>(), commandHelper,
-                physicalDrives, plan.TableType, path, partitionNumber, size, null, dryRun);
+                physicalDrives, plan.TableType, path, partitionNumber, size, null, dryRun, checkOnly);
             await RunWithStages(command, x => command.StageChanged += x, title);
         }
 
@@ -324,6 +331,11 @@ public class ImagingService : IImagingService
         // check all partitions can be shrunk before anything is changed, as files might not fit in new size
         foreach (var resize in shrinkPartitions)
             await ResizePartition(resize, resize.Number, true);
+
+        // check file systems of partitions to expand support new size before anything is changed. space for new size
+        // isn't checked, as it can be used by partitions, which are deleted, shrunk or moved first
+        foreach (var resize in checkExpandPartitions)
+            await ResizePartition(resize, resize.Number, false, true);
 
         // check file systems of all partitions to move before anything is changed
         foreach (var number in checkPartitionNumbers)

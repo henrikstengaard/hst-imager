@@ -15,19 +15,17 @@ namespace Hst.Imager.Core.Commands.PartitionCommands;
 /// </summary>
 public class PartMinSizeCommand : BasicPartitionCommandBase
 {
-    private readonly ILogger<PartMinSizeCommand> logger;
-    private readonly IEnumerable<IPhysicalDrive> physicalDrives;
-    private readonly string path;
-    private readonly int partitionNumber;
+    private readonly IEnumerable<IPhysicalDrive> _physicalDrives;
+    private readonly string _path;
+    private readonly int _partitionNumber;
 
     public PartMinSizeCommand(ILogger<PartMinSizeCommand> logger, ICommandHelper commandHelper,
         IEnumerable<IPhysicalDrive> physicalDrives, PartitionTableType tableType, string path, int partitionNumber)
         : base(commandHelper, tableType)
     {
-        this.logger = logger;
-        this.physicalDrives = physicalDrives;
-        this.path = path;
-        this.partitionNumber = partitionNumber;
+        _physicalDrives = physicalDrives;
+        _path = path;
+        _partitionNumber = partitionNumber;
     }
 
     /// <summary>
@@ -37,11 +35,11 @@ public class PartMinSizeCommand : BasicPartitionCommandBase
 
     public override async Task<Result> Execute(CancellationToken token)
     {
-        OnInformationMessage($"Calculating min size of partition in {TableName} at '{path}'");
+        OnInformationMessage($"Calculating min size of partition in {TableName} at '{_path}'");
 
-        OnDebugMessage($"Opening '{path}' as readable");
+        OnDebugMessage($"Opening '{_path}' as readable");
 
-        var readableMediaResult = await commandHelper.GetReadableMedia(physicalDrives, path);
+        var readableMediaResult = await commandHelper.GetReadableMedia(_physicalDrives, _path);
         if (readableMediaResult.IsFaulted)
         {
             return new Result(readableMediaResult.Error);
@@ -57,22 +55,22 @@ public class PartMinSizeCommand : BasicPartitionCommandBase
         }
 
         var table = tableResult.Value;
-        if (partitionNumber < 1 || partitionNumber > table.Partitions.Count)
+        if (_partitionNumber < 1 || _partitionNumber > table.Partitions.Count)
         {
-            return new Result(new Error($"Invalid partition number '{partitionNumber}'"));
+            return new Result(new Error($"Invalid partition number '{_partitionNumber}'"));
         }
 
-        var partition = table.Partitions[partitionNumber - 1];
+        var partition = table.Partitions[_partitionNumber - 1];
         var size = partition.Sectors * table.SectorSize;
 
-        OnInformationMessage($"- Partition number '{partitionNumber}'");
+        OnInformationMessage($"- Partition number '{_partitionNumber}'");
         OnInformationMessage($"- Size '{size.FormatBytes()}' ({size} bytes)");
 
         var offset = partition.StartSector * table.SectorSize;
         if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
         {
             return new Result(new Error(
-                $"Partition number '{partitionNumber}' doesn't contain a FAT32 file system"));
+                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system"));
         }
 
         OnInformationMessage("Checking file system");

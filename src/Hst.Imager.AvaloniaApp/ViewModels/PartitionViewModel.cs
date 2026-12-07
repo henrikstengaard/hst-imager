@@ -1542,7 +1542,9 @@ public class PartitionViewModel : ViewModelBase
 
         // rigid disk block partitions are moved in cylinders, master boot record and guid partition table partitions in
         // sectors
-        var (positionUnit, positionSize) = layout.IsRdb ? ("cylinder", layout.Alignment) : ("sector", 512L);
+        var (positionUnit, positionSize) = layout.IsRdb
+            ? ("cylinder", layout.Alignment)
+            : ("sector", (long)layout.SectorSize);
         foreach (var partition in layout.Partitions.Where(x => x.IsMoved))
             operations.Add(
                 $"Move {layout.TableTypeName} partition #{partition.Number}{FormatDeviceName(partition)} from {positionUnit} {partition.MovableStart!.Value / positionSize} to {partition.Start / positionSize}{location}");

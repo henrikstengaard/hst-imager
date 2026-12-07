@@ -135,4 +135,29 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
         var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
         Assert.Equal(StartSector, startSector);
     }
+
+    [Fact]
+    public async Task When_MovingPartitionWithoutFat32_Then_ErrorIsReturnedAndPartitionIsNotMoved()
+    {
+        // arrange - disk with partition, which isn't formatted with fat32
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512);
+        using (var media = (await testCommandHelper.GetWritableFileMedia(path)).Value)
+        {
+            var disk = await Helpers.MediaHelper.ResolveVirtualDisk(media);
+            new DiscUtils.Partitions.BiosPartitionTable(disk).CreatePrimaryBySector(StartSector,
+                StartSector + 64.MB() / SectorSize - 1, DiscUtils.Partitions.BiosPartitionTypes.Fat32Lba, false);
+        }
+
+        // act - move partition
+        var result = await Move(testCommandHelper, path, tableType, StartSector + 80.MB() / SectorSize);
+
+        // assert - move fails and partition is not moved
+        Assert.True(result.IsFaulted);
+        Assert.Contains("FAT32", result.Error.Message);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector, startSector);
+    }
 }

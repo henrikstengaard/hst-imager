@@ -13,7 +13,7 @@ namespace Hst.Imager.Core.FileSystems.Fat32;
 /// </summary>
 public class Fat32FsInfoUpdatingStream(Stream stream) : Stream
 {
-    private bool disposed;
+    private bool _disposed;
 
     /// <summary>
     /// Stream has been written to.
@@ -85,14 +85,23 @@ public class Fat32FsInfoUpdatingStream(Stream stream) : Stream
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && !disposed)
+        if (disposing && !_disposed)
         {
-            disposed = true;
+            _disposed = true;
 
-            // FAT12 and FAT16 file systems don't have a file system info sector and are left unchanged
+            // FAT12 and FAT16 file systems don't have a file system info sector and are left unchanged. free
+            // clusters in file system info sector are only a hint, so failing to update them must not fail dispose
+            // and replace an exception thrown, while file system was used
             if (IsWritten && stream.CanWrite)
             {
-                Fat32Resizer.UpdateFreeClusters(stream, 0, CancellationToken.None).GetAwaiter().GetResult();
+                try
+                {
+                    Fat32Resizer.UpdateFreeClusters(stream, 0, CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (Exception)
+                {
+                    // ignored, free clusters are counted by file system tools, when they are wrong
+                }
             }
         }
 

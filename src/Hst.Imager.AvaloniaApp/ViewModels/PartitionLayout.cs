@@ -1323,6 +1323,11 @@ public class PartitionLayout
 
     public PartitionTableType TableType { get; }
     public bool IsRdb => TableType == PartitionTableType.RigidDiskBlock;
+
+    /// <summary>
+    /// Sector size of disk, which master boot record and guid partition table partitions are moved in.
+    /// </summary>
+    public int SectorSize { get; private set; } = 512;
     public bool HasPartitionTable => TableType != PartitionTableType.None;
 
     /// <summary>
@@ -1681,6 +1686,8 @@ public class PartitionLayout
             : 0;
         var layout = CreateBasicLayout(tableType, diskSize, false,
             rdbSize > 0 ? AlignUp(rdbSize + RdbMbrGap, MiB) : MiB);
+        if (partitionTablePart.DiskGeometry?.BytesPerSector > 0)
+            layout.SectorSize = partitionTablePart.DiskGeometry.BytesPerSector;
         if (rdbSize > 0)
         {
             var rdbStart = Math.Min(diskInfo.RigidDiskBlock!.RdbBlockLo * 512L, rdbSize);
@@ -1709,7 +1716,41 @@ public class PartitionLayout
             layout.AddEntry(entry);
         }
 
+        if (tableType == PartitionTableType.MasterBootRecord)
+            layout._reservedAreas.AddRange(GetExtendedPartitionAreas(partitionTablePart, diskInfo));
+
         return layout;
+    }
+
+    /// <summary>
+    /// Get areas in extended master boot record partitions, which aren't used by logical partitions, e.g. extended
+    /// boot records before logical partitions. Primary partitions can't be moved or resized into them.
+    /// </summary>
+    private static IEnumerable<ReservedArea> GetExtendedPartitionAreas(PartitionTablePart partitionTablePart,
+        DiskInfo diskInfo)
+    {
+        var extendedPartitions = diskInfo.PartitionTables?
+            .FirstOrDefault(x => x.Type == PartitionTableType.MasterBootRecord)?.ExtendedPartitions ?? [];
+        var partitions = (partitionTablePart.Parts ?? []).Where(x => x.PartType == PartType.Partition).ToList();
+
+        foreach (var extendedPartition in extendedPartitions)
+        {
+            var position = extendedPartition.StartOffset;
+            var end = extendedPartition.EndOffset + 1;
+            foreach (var logical in partitions
+                         .Where(x => x.StartOffset >= position && x.StartOffset < end)
+                         .OrderBy(x => x.StartOffset))
+            {
+                if (logical.StartOffset > position)
+                    yield return new ReservedArea(position, logical.StartOffset - position, "Extended partition",
+                        PartitionTableType.MasterBootRecord);
+                position = Math.Max(position, logical.EndOffset + 1);
+            }
+
+            if (end > position)
+                yield return new ReservedArea(position, end - position, "Extended partition",
+                    PartitionTableType.MasterBootRecord);
+        }
     }
 
     private static PartitionLayout FromRigidDiskBlock(RigidDiskBlock rigidDiskBlock, long diskSize,
@@ -2332,7 +2373,7 @@ public class PartitionLayout
         ResizeRdbSize = IsRdbResized ? UsableEnd : null,
         IsRdbShrunk = IsRdbShrunk,
         DiskSize = DiskSize,
-        CylinderSize = IsRdb ? Alignment : 512,
+        CylinderSize = IsRdb ? Alignment : SectorSize,
         DeletePartitionNumbers = _deletedPartitions
             .Concat(_partitions.Where(x => x.RequiresTypeChange))
             .Where(x => x.Number.HasValue)

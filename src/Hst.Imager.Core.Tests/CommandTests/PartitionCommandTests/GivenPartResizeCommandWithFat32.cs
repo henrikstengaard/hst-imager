@@ -1,10 +1,13 @@
 using System;
+using System.Buffers.Binary;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.PartitionCommands;
+using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -17,9 +20,85 @@ public class GivenPartResizeCommandWithFat32 : Fat32PartitionTestBase
 
     private static Task<Result> Resize(TestCommandHelper testCommandHelper, string path,
         PartitionTableType tableType, long size, int partitionNumber = 1, long? startSector = null,
-        bool dryRun = false) =>
+        bool dryRun = false, bool checkOnly = false) =>
         new PartResizeCommand(new NullLogger<PartResizeCommand>(), testCommandHelper, [], tableType, path,
-            partitionNumber, new Size(size, Unit.Bytes), startSector, dryRun).Execute(default);
+            partitionNumber, new Size(size, Unit.Bytes), startSector, dryRun, checkOnly).Execute(default);
+
+    /// <summary>
+    /// Add extended partition in second master boot record partition entry with a logical partition formatted with
+    /// FAT32 file system. Logical partition starts 2048 sectors after extended boot record at start of extended
+    /// partition.
+    /// </summary>
+    private static async Task AddExtendedPartition(TestCommandHelper testCommandHelper, string path,
+        long extendedStartSector, long extendedSectors, long logicalSectors)
+    {
+        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+
+        var mbr = new byte[SectorSize];
+        stream.Seek(0, SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(mbr);
+        mbr[0x1ce + 4] = 0x0f;
+        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(0x1ce + 8), (uint)extendedStartSector);
+        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(0x1ce + 12), (uint)extendedSectors);
+        stream.Seek(0, SeekOrigin.Begin);
+        await stream.WriteAsync(mbr);
+
+        var ebr = new byte[SectorSize];
+        ebr[0x1be + 4] = 0x0c;
+        BinaryPrimitives.WriteUInt32LittleEndian(ebr.AsSpan(0x1be + 8), 2048);
+        BinaryPrimitives.WriteUInt32LittleEndian(ebr.AsSpan(0x1be + 12), (uint)logicalSectors);
+        ebr[0x1fe] = 0x55;
+        ebr[0x1ff] = 0xaa;
+        stream.Seek(extendedStartSector * SectorSize, SeekOrigin.Begin);
+        await stream.WriteAsync(ebr);
+
+        await Fat32Formatter.FormatPartition(stream, (extendedStartSector + 2048) * SectorSize,
+            logicalSectors * SectorSize, SectorSize, 63, 255, "LOGICAL", 512);
+    }
+
+    /// <summary>
+    /// Mark free clusters from first cluster as bad clusters in all file allocation tables.
+    /// </summary>
+    private static async Task MarkFreeClustersBad(TestCommandHelper testCommandHelper, string path,
+        PartitionTableType tableType, uint firstCluster, int count)
+    {
+        var layout = await ReadLayout(testCommandHelper, path, tableType);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var fat = new byte[layout.FatSize * layout.BytesPerSector];
+        stream.Seek(startSector * SectorSize + layout.GetFatOffset(0), SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(fat);
+
+        var marked = 0;
+        for (var cluster = firstCluster; marked < count; cluster++)
+        {
+            if (BinaryPrimitives.ReadUInt32LittleEndian(fat.AsSpan((int)cluster * 4)) != 0)
+            {
+                continue;
+            }
+
+            BinaryPrimitives.WriteUInt32LittleEndian(fat.AsSpan((int)cluster * 4), 0x0ffffff7);
+            marked++;
+        }
+
+        for (var fatNumber = 0; fatNumber < layout.NumberOfFats; fatNumber++)
+        {
+            stream.Seek(startSector * SectorSize + layout.GetFatOffset(fatNumber), SeekOrigin.Begin);
+            await stream.WriteAsync(fat);
+        }
+    }
+
+    private static async Task<byte[]> ReadSector(TestCommandHelper testCommandHelper, string path, long sector)
+    {
+        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var bytes = new byte[SectorSize];
+        stream.Seek(sector * SectorSize, SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(bytes);
+        return bytes;
+    }
 
     /// <summary>
     /// Write files after a filler file, which is deleted, so files are placed at end of file system.
@@ -318,5 +397,124 @@ public class GivenPartResizeCommandWithFat32 : Fat32PartitionTestBase
         // assert - resize fails
         Assert.True(result.IsFaulted);
         Assert.Contains("FAT32", result.Error.Message);
+    }
+
+    [Fact]
+    public async Task When_ResizingPartitionBeforeExtendedPartitionToAllAvailableSpace_Then_PartitionEndsBeforeExtendedPartition()
+    {
+        // arrange - disk with fat32 primary partition followed by extended partition with logical partition
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var extendedStartSector = StartSector + 100.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        await AddExtendedPartition(testCommandHelper, path, extendedStartSector, 90.MB() / SectorSize,
+            40.MB() / SectorSize);
+        var ebr = await ReadSector(testCommandHelper, path, extendedStartSector);
+        var files = await WriteFiles(testCommandHelper, path, tableType);
+
+        // act - resize primary partition with size 0 using all space up to extended partition
+        var result = await Resize(testCommandHelper, path, tableType, 0);
+
+        // assert - primary partition ends before extended partition, which is unchanged
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (_, endSector) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(extendedStartSector - 1, endSector);
+        Assert.Equal(ebr, await ReadSector(testCommandHelper, path, extendedStartSector));
+        await AssertFiles(testCommandHelper, path, tableType, files);
+        await CheckFileSystem(testCommandHelper, path, tableType, 2);
+    }
+
+    [Fact]
+    public async Task When_ResizingPartitionOverlappingExtendedPartition_Then_ErrorIsReturned()
+    {
+        // arrange - disk with fat32 primary partition followed by extended partition with logical partition
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        var extendedStartSector = StartSector + 70.MB() / SectorSize;
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        await AddExtendedPartition(testCommandHelper, path, extendedStartSector, 90.MB() / SectorSize,
+            40.MB() / SectorSize);
+        var ebr = await ReadSector(testCommandHelper, path, extendedStartSector);
+
+        // act - expand primary partition over extended boot record before logical partition
+        var result = await Resize(testCommandHelper, path, tableType, 71.MB());
+
+        // assert - resize fails and primary partition and extended boot record are unchanged
+        Assert.True(result.IsFaulted);
+        var (_, endSector) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector + 64.MB() / SectorSize - 1, endSector);
+        Assert.Equal(ebr, await ReadSector(testCommandHelper, path, extendedStartSector));
+    }
+
+    [Fact]
+    public async Task When_CheckingExpandIntoSpaceUsedByOtherPartition_Then_CheckSucceedsAndPartitionIsUnchanged()
+    {
+        // arrange - disk with two fat32 partitions next to each other
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 200.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize),
+            (StartSector + 64.MB() / SectorSize, 40.MB() / SectorSize));
+
+        // act - check expanding first partition into second partition, which can be deleted before expanding
+        var result = await Resize(testCommandHelper, path, tableType, 100.MB(), checkOnly: true);
+
+        // assert - check succeeds and partition and file system are unchanged
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (_, endSector) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector + 64.MB() / SectorSize - 1, endSector);
+        var layout = await ReadLayout(testCommandHelper, path, tableType);
+        Assert.Equal(64.MB() / SectorSize, layout.TotalSectors);
+    }
+
+    [Fact]
+    public async Task When_CheckingExpandLargerThanFat32Supports_Then_ErrorIsReturned()
+    {
+        // arrange - disk with fat32 partition
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+
+        // act - check expanding partition to 3 TB, which is larger than FAT32 supports
+        var result = await Resize(testCommandHelper, path, tableType, 3L * 1024 * 1024 * 1024 * 1024,
+            checkOnly: true);
+
+        // assert - check fails
+        Assert.True(result.IsFaulted);
+        Assert.Contains("FAT32", result.Error.Message);
+    }
+
+    [Fact]
+    public async Task When_ShrinkingPartitionWithBadClustersToMinSize_Then_PartitionIsShrunkAndFilesAreKept()
+    {
+        // arrange - disk with fat32 partition, large file at end of it and bad clusters in free space before it
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        await WriteFile(testCommandHelper, path, tableType, "filler.bin", new byte[20 * 1024 * 1024]);
+        var data = CreateFileData(36 * 1024 * 1024, 3);
+        await WriteFile(testCommandHelper, path, tableType, "large.bin", data);
+        await DeleteFile(testCommandHelper, path, tableType, "filler.bin");
+        await MarkFreeClustersBad(testCommandHelper, path, tableType, 3, 10000);
+
+        // arrange - calculate min size
+        var minSizeCommand = new PartMinSizeCommand(new NullLogger<PartMinSizeCommand>(), testCommandHelper, [],
+            tableType, path, 1);
+        var minSizeResult = await minSizeCommand.Execute(default);
+        Assert.True(minSizeResult.IsSuccess, minSizeResult.Error?.Message);
+
+        // act - shrink partition to min size
+        var result = await Resize(testCommandHelper, path, tableType, minSizeCommand.MinSize);
+
+        // assert - partition is shrunk to min size and file is kept
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var (_, endSector) = await ReadPartition(testCommandHelper, path, tableType);
+        Assert.Equal(StartSector + minSizeCommand.MinSize / SectorSize - 1, endSector);
+        await CheckFileSystem(testCommandHelper, path, tableType);
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "large.bin"));
     }
 }

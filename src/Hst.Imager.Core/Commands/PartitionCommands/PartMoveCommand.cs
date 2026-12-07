@@ -10,17 +10,17 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Move partition in master boot record or guid partition table keeping its size. Partition data is moved and FAT32
-/// file system in partition is updated with new start sector.
+/// Move partition with FAT32 file system in master boot record or guid partition table keeping its size. Partition
+/// data is moved and FAT32 file system in partition is updated with new start sector. Partitions with other file
+/// systems can't be moved, as their file systems also store the start sector.
 /// </summary>
 public class PartMoveCommand : BasicPartitionCommandBase
 {
-    private readonly ILogger<PartMoveCommand> logger;
-    private readonly IEnumerable<IPhysicalDrive> physicalDrives;
-    private readonly string path;
-    private readonly int partitionNumber;
-    private readonly long startSector;
-    private readonly bool checkOnly;
+    private readonly IEnumerable<IPhysicalDrive> _physicalDrives;
+    private readonly string _path;
+    private readonly int _partitionNumber;
+    private readonly long _startSector;
+    private readonly bool _checkOnly;
 
     /// <param name="logger">Logger.</param>
     /// <param name="commandHelper">Command helper.</param>
@@ -36,21 +36,20 @@ public class PartMoveCommand : BasicPartitionCommandBase
         long startSector, bool checkOnly = false)
         : base(commandHelper, tableType)
     {
-        this.logger = logger;
-        this.physicalDrives = physicalDrives;
-        this.path = path;
-        this.partitionNumber = partitionNumber;
-        this.startSector = startSector;
-        this.checkOnly = checkOnly;
+        _physicalDrives = physicalDrives;
+        _path = path;
+        _partitionNumber = partitionNumber;
+        _startSector = startSector;
+        _checkOnly = checkOnly;
     }
 
     public override async Task<Result> Execute(CancellationToken token)
     {
-        OnInformationMessage($"{(checkOnly ? "Checking" : "Moving")} partition in {TableName} at '{path}'");
+        OnInformationMessage($"{(_checkOnly ? "Checking" : "Moving")} partition in {TableName} at '{_path}'");
 
-        OnDebugMessage($"Opening '{path}' as writable");
+        OnDebugMessage($"Opening '{_path}' as writable");
 
-        var writableMediaResult = await commandHelper.GetWritableMedia(physicalDrives, path);
+        var writableMediaResult = await commandHelper.GetWritableMedia(_physicalDrives, _path);
         if (writableMediaResult.IsFaulted)
         {
             return new Result(writableMediaResult.Error);
@@ -68,7 +67,7 @@ public class PartMoveCommand : BasicPartitionCommandBase
         }
 
         var table = tableResult.Value;
-        var partitionResult = GetPartition(table, partitionNumber);
+        var partitionResult = GetPartition(table, _partitionNumber);
         if (partitionResult.IsFaulted)
         {
             return new Result(partitionResult.Error);
@@ -77,50 +76,52 @@ public class PartMoveCommand : BasicPartitionCommandBase
         var partition = partitionResult.Value;
         var offset = partition.StartSector * table.SectorSize;
 
-        if (checkOnly)
+        // other file systems like NTFS and exFAT also store start sector, which isn't updated
+        if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
         {
-            if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
-            {
-                return new Result();
-            }
+            return new Result(new Error(
+                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system. Only partitions with FAT32 file system can be moved"));
+        }
 
+        if (_checkOnly)
+        {
             OnStageChanged("Checking file system");
             var checkResult = await Fat32Resizer.GetMinSize(stream, offset, token);
             return checkResult.IsFaulted ? new Result(checkResult.Error) : new Result();
         }
 
-        var endSector = startSector + partition.Sectors - 1;
+        var endSector = _startSector + partition.Sectors - 1;
         var size = partition.Sectors * table.SectorSize;
 
-        OnInformationMessage($"- Partition number '{partitionNumber}'");
+        OnInformationMessage($"- Partition number '{_partitionNumber}'");
         OnInformationMessage($"- Size '{size.FormatBytes()}' ({size} bytes)");
         OnInformationMessage($"Move partition from:");
         OnInformationMessage($"- Start sector '{partition.StartSector}'");
         OnInformationMessage($"- End sector '{partition.EndSector}'");
         OnInformationMessage($"Move partition to:");
-        OnInformationMessage($"- Start sector '{startSector}'");
+        OnInformationMessage($"- Start sector '{_startSector}'");
         OnInformationMessage($"- End sector '{endSector}'");
 
-        if (partition.StartSector == startSector)
+        if (partition.StartSector == _startSector)
         {
             OnInformationMessage("From and to partition sectors are the same.");
             return new Result();
         }
 
-        if (!table.IsAvailable(partition, startSector, endSector))
+        if (!table.IsAvailable(partition, _startSector, endSector))
         {
             return new Result(new Error(
-                $"{TableName} does not have unallocated disk space from start sector '{startSector}' to end sector '{endSector}'. Usable sectors are '{table.FirstUsableSector}-{table.LastUsableSector}'"));
+                $"{TableName} does not have unallocated disk space from start sector '{_startSector}' to end sector '{endSector}'. Usable sectors are '{table.FirstUsableSector}-{table.LastUsableSector}'"));
         }
 
-        var moveResult = await MoveData(stream, table, partition.StartSector, startSector, size, token);
+        var moveResult = await MoveData(stream, table, partition.StartSector, _startSector, size, token);
         if (moveResult.IsFaulted)
         {
             return moveResult;
         }
 
         OnDebugMessage($"Writing {TableName}");
-        await table.Update(partition, startSector, endSector);
+        await table.Update(partition, _startSector, endSector);
 
         if (writableMediaResult.Value.IsPhysicalDrive)
         {

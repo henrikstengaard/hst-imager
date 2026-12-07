@@ -78,6 +78,10 @@ public static class Fat32Resizer
         return new Result<long>(GetMinSize(stateResult.Value));
     }
 
+    /// <summary>
+    /// Get min size, which is the smallest number of clusters with room for all used clusters. Bad clusters in kept
+    /// clusters can't be used for relocated clusters, while bad clusters after new end are dropped.
+    /// </summary>
     private static long GetMinSize(FileSystemState state)
     {
         var layout = state.Layout;
@@ -90,7 +94,18 @@ public static class Fat32Resizer
             }
         }
 
-        var minClusters = Math.Max(usedClusters, Fat32Layout.MinClusterCount);
+        long minClusters = 0;
+        long goodClusters = 0;
+        for (var cluster = 2U; cluster <= layout.MaxCluster && goodClusters < usedClusters; cluster++)
+        {
+            minClusters++;
+            if ((state.Fat[cluster] & EntryMask) != BadCluster)
+            {
+                goodClusters++;
+            }
+        }
+
+        minClusters = Math.Max(minClusters, Fat32Layout.MinClusterCount);
         return (layout.DataStartSector + minClusters * layout.SectorsPerCluster) * layout.BytesPerSector;
     }
 
@@ -198,7 +213,8 @@ public static class Fat32Resizer
 
     /// <summary>
     /// Update free cluster count and next free cluster in file system info sector and its backup from file allocation
-    /// table, e.g. after files are written by a file system implementation, which doesn't maintain them.
+    /// table, e.g. after files are written by a file system implementation, which doesn't maintain them. File
+    /// allocation table is read in chunks, so it isn't kept in memory.
     /// </summary>
     public static async Task<Result> UpdateFreeClusters(Stream stream, long offset, CancellationToken token)
     {
@@ -209,10 +225,49 @@ public static class Fat32Resizer
         }
 
         var layout = layoutResult.Value;
-        var fat = await ReadFat(stream, offset, layout, token);
-        await UpdateFsInfo(stream, offset, layout, fat);
+        var (freeClusters, nextFree) = await CountFreeClusters(stream, offset, layout, token);
+        await WriteFsInfo(stream, offset, layout, freeClusters, nextFree);
         await stream.FlushAsync(CancellationToken.None);
         return new Result();
+    }
+
+    /// <summary>
+    /// Count free clusters and get first free cluster by reading file allocation table in chunks of whole sectors.
+    /// </summary>
+    private static async Task<(uint FreeClusters, uint NextFree)> CountFreeClusters(Stream stream, long offset,
+        Fat32Layout layout, CancellationToken token)
+    {
+        var fatNumber = layout.IsMirroringDisabled ? layout.ActiveFat : 0;
+        var entries = (long)layout.MaxCluster + 1;
+        var size = (entries * 4 + layout.BytesPerSector - 1) / layout.BytesPerSector * layout.BytesPerSector;
+        var buffer = new byte[ChunkSize];
+
+        uint freeClusters = 0;
+        var nextFree = uint.MaxValue;
+        stream.Seek(offset + layout.GetFatOffset(fatNumber), SeekOrigin.Begin);
+        for (long position = 0; position < size; position += buffer.Length)
+        {
+            var length = (int)Math.Min(buffer.Length, size - position);
+            await stream.ReadExactlyAsync(buffer.AsMemory(0, length), token);
+            var first = position / 4;
+            var count = (int)Math.Min(length / 4, entries - first);
+            for (var i = 0; i < count; i++)
+            {
+                var cluster = (uint)(first + i);
+                if (cluster < 2 || (BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan(i * 4)) & EntryMask) != 0)
+                {
+                    continue;
+                }
+
+                freeClusters++;
+                if (nextFree == uint.MaxValue)
+                {
+                    nextFree = cluster;
+                }
+            }
+        }
+
+        return (freeClusters, nextFree);
     }
 
     private static async Task<Result<FileSystemState>> ReadState(Stream stream, long offset,
@@ -657,6 +712,15 @@ public static class Fat32Resizer
             }
         }
 
+        await WriteFsInfo(stream, offset, layout, freeClusters, nextFree);
+    }
+
+    /// <summary>
+    /// Write free cluster count and next free cluster in file system info sector and its backup.
+    /// </summary>
+    private static async Task WriteFsInfo(Stream stream, long offset, Fat32Layout layout, uint freeClusters,
+        uint nextFree)
+    {
         var sectors = new List<int> { layout.FsInfoSector };
         if (layout.BackupBootSector > 0)
         {

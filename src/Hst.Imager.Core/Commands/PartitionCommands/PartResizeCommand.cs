@@ -17,13 +17,13 @@ namespace Hst.Imager.Core.Commands.PartitionCommands;
 /// </summary>
 public class PartResizeCommand : BasicPartitionCommandBase
 {
-    private readonly ILogger<PartResizeCommand> logger;
-    private readonly IEnumerable<IPhysicalDrive> physicalDrives;
-    private readonly string path;
-    private readonly int partitionNumber;
-    private readonly Size size;
-    private readonly long? startSector;
-    private readonly bool dryRun;
+    private readonly IEnumerable<IPhysicalDrive> _physicalDrives;
+    private readonly string _path;
+    private readonly int _partitionNumber;
+    private readonly Size _size;
+    private readonly long? _startSector;
+    private readonly bool _dryRun;
+    private readonly bool _checkOnly;
 
     /// <param name="logger">Logger.</param>
     /// <param name="commandHelper">Command helper.</param>
@@ -36,27 +36,30 @@ public class PartResizeCommand : BasicPartitionCommandBase
     /// <param name="startSector">New start sector of partition or null to keep start sector. Changing start sector
     /// moves all data in partition.</param>
     /// <param name="dryRun">Validate resize without changing partition.</param>
+    /// <param name="checkOnly">Only check FAT32 file system in partition can be resized to new size without
+    /// changing partition. Sectors for new size aren't checked, as they can be used by other partitions, which are
+    /// deleted, moved or shrunk first.</param>
     public PartResizeCommand(ILogger<PartResizeCommand> logger, ICommandHelper commandHelper,
         IEnumerable<IPhysicalDrive> physicalDrives, PartitionTableType tableType, string path, int partitionNumber,
-        Size size, long? startSector, bool dryRun)
+        Size size, long? startSector, bool dryRun, bool checkOnly = false)
         : base(commandHelper, tableType)
     {
-        this.logger = logger;
-        this.physicalDrives = physicalDrives;
-        this.path = path;
-        this.partitionNumber = partitionNumber;
-        this.size = size;
-        this.startSector = startSector;
-        this.dryRun = dryRun;
+        _physicalDrives = physicalDrives;
+        _path = path;
+        _partitionNumber = partitionNumber;
+        _size = size;
+        _startSector = startSector;
+        _dryRun = dryRun;
+        _checkOnly = checkOnly;
     }
 
     public override async Task<Result> Execute(CancellationToken token)
     {
-        OnInformationMessage($"Resizing partition in {TableName} at '{path}'");
+        OnInformationMessage($"{(_checkOnly ? "Checking resize of" : "Resizing")} partition in {TableName} at '{_path}'");
 
-        OnDebugMessage($"Opening '{path}' as writable");
+        OnDebugMessage($"Opening '{_path}' as writable");
 
-        var writableMediaResult = await commandHelper.GetWritableMedia(physicalDrives, path);
+        var writableMediaResult = await commandHelper.GetWritableMedia(_physicalDrives, _path);
         if (writableMediaResult.IsFaulted)
         {
             return new Result(writableMediaResult.Error);
@@ -74,7 +77,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
         }
 
         var table = tableResult.Value;
-        var partitionResult = GetPartition(table, partitionNumber);
+        var partitionResult = GetPartition(table, _partitionNumber);
         if (partitionResult.IsFaulted)
         {
             return new Result(partitionResult.Error);
@@ -82,36 +85,36 @@ public class PartResizeCommand : BasicPartitionCommandBase
 
         var partition = partitionResult.Value;
         var sectorSize = table.SectorSize;
-        var newStartSector = startSector ?? partition.StartSector;
+        var newStartSector = _startSector ?? partition.StartSector;
         var newEndSector = table.GetLastAvailableSector(partition, newStartSector);
-        if (size.Value != 0 || size.Unit != Unit.Bytes)
+        if (_size.Value != 0 || _size.Unit != Unit.Bytes)
         {
             // size in bytes isn't limited to size of disk, so a too large size returns an error
-            var requestedSize = size.Unit == Unit.Bytes
-                ? Convert.ToInt64(size.Value)
-                : media.Size.ResolveSize(size);
+            var requestedSize = _size.Unit == Unit.Bytes
+                ? Convert.ToInt64(_size.Value)
+                : media.Size.ResolveSize(_size);
             newEndSector = newStartSector + (requestedSize + sectorSize - 1) / sectorSize - 1;
         }
 
         if (newEndSector < newStartSector)
         {
             return new Result(new Error(
-                $"Invalid size '{size}' for partition starting at sector '{newStartSector}'"));
+                $"Invalid size '{_size}' for partition starting at sector '{newStartSector}'"));
         }
 
         var oldSize = partition.Sectors * sectorSize;
         var newSize = (newEndSector - newStartSector + 1) * sectorSize;
 
-        OnInformationMessage($"- Partition number '{partitionNumber}'");
+        OnInformationMessage($"- Partition number '{_partitionNumber}'");
         OnInformationMessage(
             $"- Old size '{oldSize.FormatBytes()}' ({oldSize} bytes), sectors '{partition.StartSector}-{partition.EndSector}'");
         OnInformationMessage(
             $"- New size '{newSize.FormatBytes()}' ({newSize} bytes), sectors '{newStartSector}-{newEndSector}'");
 
-        if (!table.IsAvailable(partition, newStartSector, newEndSector))
+        if (!_checkOnly && !table.IsAvailable(partition, newStartSector, newEndSector))
         {
             return new Result(new Error(
-                $"Sectors '{newStartSector}-{newEndSector}' are not available for partition number '{partitionNumber}'. Usable sectors are '{table.FirstUsableSector}-{table.LastUsableSector}' and other partitions can't be overlapped"));
+                $"Sectors '{newStartSector}-{newEndSector}' are not available for partition number '{_partitionNumber}'. Usable sectors are '{table.FirstUsableSector}-{table.LastUsableSector}' and other partitions can't be overlapped"));
         }
 
         if (newStartSector == partition.StartSector && newEndSector == partition.EndSector)
@@ -124,7 +127,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
         if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
         {
             return new Result(new Error(
-                $"Partition number '{partitionNumber}' doesn't contain a FAT32 file system. Only partitions with FAT32 file system can be resized"));
+                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system. Only partitions with FAT32 file system can be resized"));
         }
 
         // dry run checks file system and plans resize, so errors are found before anything is written
@@ -143,17 +146,19 @@ public class PartResizeCommand : BasicPartitionCommandBase
             OnInformationMessage(message);
         }
 
-        if (dryRun)
+        if (_dryRun || _checkOnly)
         {
-            OnInformationMessage("Dry run completed, partition is not changed");
+            OnInformationMessage($"{(_checkOnly ? "Check" : "Dry run")} completed, partition is not changed");
             return new Result();
         }
 
         token.ThrowIfCancellationRequested();
 
         // shrinking resizes file system before moving it, so less data is moved. expanding moves file system before
-        // resizing it, as resized file system uses space at new position
+        // resizing it, as resized file system uses space at new position. partition table is updated after each
+        // step, so it points to file system, if a later step fails
         var progress = new Fat32ResizeProgressReporter(this, OnStageChanged);
+        var newSectors = newEndSector - newStartSector + 1;
         if (newSize < oldSize)
         {
             var resizeResult = await Resize(stream, offset, newSize, progress);
@@ -162,12 +167,16 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return resizeResult;
             }
 
+            partition = await UpdateTable(table, partition, partition.StartSector, newSectors);
+
             var moveResult = await MoveData(stream, table, partition.StartSector, newStartSector, newSize,
                 CancellationToken.None);
             if (moveResult.IsFaulted)
             {
                 return moveResult;
             }
+
+            await UpdateTable(table, partition, newStartSector, newSectors);
         }
         else
         {
@@ -178,18 +187,19 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return moveResult;
             }
 
+            partition = await UpdateTable(table, partition, newStartSector, partition.Sectors);
+
             var resizeResult = await Resize(stream, newStartSector * sectorSize, newSize, progress);
             if (resizeResult.IsFaulted)
             {
                 return resizeResult;
             }
+
+            await UpdateTable(table, partition, newStartSector, newSectors);
         }
 
-        OnDebugMessage($"Writing {TableName}");
-        await table.Update(partition, newStartSector, newEndSector);
-
         OnInformationMessage(
-            $"Resized partition number '{partitionNumber}' from '{oldSize.FormatBytes()}' to '{newSize.FormatBytes()}'");
+            $"Resized partition number '{_partitionNumber}' from '{oldSize.FormatBytes()}' to '{newSize.FormatBytes()}'");
 
         if (writableMediaResult.Value.IsPhysicalDrive)
         {
@@ -197,6 +207,23 @@ public class PartResizeCommand : BasicPartitionCommandBase
         }
 
         return new Result();
+    }
+
+    /// <summary>
+    /// Update start sector and number of sectors of partition in partition table, if they are changed.
+    /// </summary>
+    private async Task<BasicPartition> UpdateTable(BasicPartitionTable table, BasicPartition partition,
+        long startSector, long sectors)
+    {
+        var endSector = startSector + sectors - 1;
+        if (partition.StartSector == startSector && partition.EndSector == endSector)
+        {
+            return partition;
+        }
+
+        OnDebugMessage($"Writing {TableName}");
+        await table.Update(partition, startSector, endSector);
+        return partition with { StartSector = startSector, EndSector = endSector };
     }
 
     private async Task<Result> Resize(Stream stream, long offset, long newSize,
@@ -220,6 +247,6 @@ public class PartResizeCommand : BasicPartitionCommandBase
         return minSizeResult.IsFaulted
             ? error
             : new Error(
-                $"{error.Message}. Min size of partition number '{partitionNumber}' is '{minSizeResult.Value.FormatBytes()}' ({minSizeResult.Value} bytes)");
+                $"{error.Message}. Min size of partition number '{_partitionNumber}' is '{minSizeResult.Value.FormatBytes()}' ({minSizeResult.Value} bytes)");
     }
 }

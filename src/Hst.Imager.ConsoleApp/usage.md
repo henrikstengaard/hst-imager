@@ -276,7 +276,7 @@ Cluster size is only supported for FAT32 and exFAT file systems. If cluster size
 
 ## Move partition in Master Boot Record or Guid Partition Table
 
-Moves a primary partition in Master Boot Record or a partition in Guid Partition Table to a new start sector keeping its size. Partition data is copied to the new position and partitions with FAT32 file system are updated with the new start sector. The same command is available for Guid Partition Table as `gpt part move`.
+Moves a primary partition in Master Boot Record or a partition in Guid Partition Table with FAT32 file system to a new start sector keeping its size. Partition data is copied to the new position and the FAT32 file system is updated with the new start sector. Partitions with other file systems can't be moved. The same command is available for Guid Partition Table as `gpt part move`.
 
 **Backup important data before moving a partition. If moving is interrupted, e.g. by a power loss, data in the partition can be lost.**
 

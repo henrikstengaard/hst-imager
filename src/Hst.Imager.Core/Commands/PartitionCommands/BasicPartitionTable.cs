@@ -11,6 +11,7 @@ using Hst.Core;
 using Hst.Imager.Core.Commands.RecoveryCommands;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
+using Hst.Imager.Core.PartitionTables;
 
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
@@ -34,13 +35,14 @@ public record BasicPartition(int Number, long StartSector, long EndSector, bool 
 public abstract class BasicPartitionTable
 {
     protected BasicPartitionTable(Stream stream, int sectorSize, long firstUsableSector, long lastUsableSector,
-        IReadOnlyList<BasicPartition> partitions)
+        IReadOnlyList<BasicPartition> partitions, IReadOnlyList<(long StartSector, long EndSector)> reservedRanges)
     {
         Stream = stream;
         SectorSize = sectorSize;
         FirstUsableSector = firstUsableSector;
         LastUsableSector = lastUsableSector;
         Partitions = partitions;
+        ReservedRanges = reservedRanges;
     }
 
     protected Stream Stream { get; }
@@ -54,6 +56,12 @@ public abstract class BasicPartitionTable
     public long LastUsableSector { get; }
 
     public IReadOnlyList<BasicPartition> Partitions { get; private set; }
+
+    /// <summary>
+    /// Ranges of sectors, which are used without being a partition and can't be used by partitions, e.g. extended
+    /// master boot record partitions containing logical partitions and their extended boot records.
+    /// </summary>
+    public IReadOnlyList<(long StartSector, long EndSector)> ReservedRanges { get; }
 
     /// <summary>
     /// Change start and end sector of partition.
@@ -70,22 +78,29 @@ public abstract class BasicPartitionTable
     protected abstract Task WriteEntry(BasicPartition partition, long startSector, long endSector);
 
     /// <summary>
-    /// Range is within usable sectors and doesn't overlap other partitions than partition.
+    /// Range is within usable sectors and doesn't overlap other partitions than partition or reserved ranges.
     /// </summary>
     public bool IsAvailable(BasicPartition partition, long startSector, long endSector) =>
         startSector >= FirstUsableSector && endSector <= LastUsableSector && startSector <= endSector &&
-        !Partitions.Any(x => x.Number != partition.Number && x.StartSector <= endSector &&
-                             startSector <= x.EndSector);
+        !GetUsedRanges(partition).Any(x => x.StartSector <= endSector && startSector <= x.EndSector);
 
     /// <summary>
     /// Get last sector available for partition starting at start sector, which is the sector before next partition
-    /// or last usable sector.
+    /// or reserved range or last usable sector.
     /// </summary>
     public long GetLastAvailableSector(BasicPartition partition, long startSector) =>
-        Partitions.Where(x => x.Number != partition.Number && x.StartSector > startSector)
+        GetUsedRanges(partition).Where(x => x.StartSector > startSector)
             .Select(x => x.StartSector - 1)
             .Append(LastUsableSector)
             .Min();
+
+    /// <summary>
+    /// Get ranges used by other partitions than partition and reserved ranges.
+    /// </summary>
+    private IEnumerable<(long StartSector, long EndSector)> GetUsedRanges(BasicPartition partition) =>
+        Partitions.Where(x => x.Number != partition.Number)
+            .Select(x => (x.StartSector, x.EndSector))
+            .Concat(ReservedRanges);
 
     protected async Task<byte[]> ReadSectors(long sector, int count)
     {
@@ -124,8 +139,9 @@ public abstract class BasicPartitionTable
         long firstUsableSector,
         long lastUsableSector,
         IReadOnlyList<BasicPartition> partitions,
+        IReadOnlyList<(long StartSector, long EndSector)> reservedRanges,
         Geometry geometry)
-        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions)
+        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions, reservedRanges)
     {
         public override string Name => "Master Boot Record";
 
@@ -162,8 +178,12 @@ public abstract class BasicPartitionTable
             var lastUsableSector = Math.Min(totalSectors - 1, uint.MaxValue - 1L);
             var geometry = biosPartitionTable.DiskGeometry ?? Geometry.FromCapacity(disk.Capacity, disk.SectorSize);
 
+            // extended partitions aren't listed as partitions, but contain logical partitions and their extended
+            // boot records, which primary partitions can't overlap
+            var reservedRanges = await MbrPartitionTableReader.ReadExtendedPartitions(stream, disk.SectorSize);
+
             return new Result<BasicPartitionTable>(new MbrPartitionTable(stream, disk.SectorSize,
-                firstUsableSector, lastUsableSector, partitions, geometry));
+                firstUsableSector, lastUsableSector, partitions, reservedRanges, geometry));
         }
 
         protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
@@ -226,7 +246,7 @@ public abstract class BasicPartitionTable
         long lastUsableSector,
         IReadOnlyList<BasicPartition> partitions,
         IReadOnlyDictionary<int, Guid> identities)
-        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions)
+        : BasicPartitionTable(stream, sectorSize, firstUsableSector, lastUsableSector, partitions, [])
     {
         public override string Name => "Guid Partition Table";
 

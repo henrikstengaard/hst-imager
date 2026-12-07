@@ -26,7 +26,7 @@ public static class PartCommandFactory
             Description = "Start sector to move partition to."
         };
 
-        var command = new Command("move", "Move partition. Partitions with FAT32 file system are updated with new start sector.");
+        var command = new Command("move", "Move partition with FAT32 file system, which is updated with new start sector.");
         command.SetAction((ParseResult ctx) =>
         {
             var path = ctx.GetValue(pathArgument);

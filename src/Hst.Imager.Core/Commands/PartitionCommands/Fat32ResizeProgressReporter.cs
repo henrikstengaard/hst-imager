@@ -14,17 +14,17 @@ internal class Fat32ResizeProgressReporter(CommandBase command, Action<string> s
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(500);
 
-    private readonly Stopwatch stopwatch = new();
-    private string stage;
-    private TimeSpan lastReported;
+    private readonly Stopwatch _stopwatch = new();
+    private string _stage;
+    private TimeSpan _lastReported;
 
     public void Report(Fat32ResizeProgress value)
     {
         try
         {
-            if (stage != value.Stage)
+            if (_stage != value.Stage)
             {
-                stage = value.Stage;
+                _stage = value.Stage;
                 stageChanged(value.Stage);
             }
 
@@ -43,18 +43,18 @@ internal class Fat32ResizeProgressReporter(CommandBase command, Action<string> s
     {
         if (value.BytesProcessed == 0)
         {
-            stopwatch.Restart();
-            lastReported = TimeSpan.Zero;
+            _stopwatch.Restart();
+            _lastReported = TimeSpan.Zero;
         }
 
         var isComplete = value.BytesProcessed >= value.BytesTotal;
-        var timeElapsed = stopwatch.Elapsed;
-        if (value.BytesProcessed > 0 && !isComplete && timeElapsed - lastReported < Interval)
+        var timeElapsed = _stopwatch.Elapsed;
+        if (value.BytesProcessed > 0 && !isComplete && timeElapsed - _lastReported < Interval)
         {
             return;
         }
 
-        lastReported = timeElapsed;
+        _lastReported = timeElapsed;
 
         var percentComplete = isComplete
             ? 100
