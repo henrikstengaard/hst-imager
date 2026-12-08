@@ -64,10 +64,10 @@ public abstract class BasicPartitionCommandBase : CommandBase
                 $"Partition number '{partitionNumber}' is a logical partition, only primary partitions can be moved and resized"));
         }
 
-        return await table.HasEntry(partition)
-            ? new Result<BasicPartition>(partition)
-            : new Result<BasicPartition>(new Error(
-                $"{TableName} partition entry for partition number '{partitionNumber}' not found"));
+        var entryResult = await table.CheckEntry(partition);
+        return entryResult.IsFaulted
+            ? new Result<BasicPartition>(entryResult.Error)
+            : new Result<BasicPartition>(partition);
     }
 
     /// <summary>
@@ -117,6 +117,9 @@ public abstract class BasicPartitionCommandBase : CommandBase
         {
             return new Result(result.Error);
         }
+
+        // bytes processed by copy are used, as data processed events can be sent after copy returns
+        bytesProcessed = streamCopier.BytesProcessed;
 
         if (size != 0 && bytesProcessed != size)
         {

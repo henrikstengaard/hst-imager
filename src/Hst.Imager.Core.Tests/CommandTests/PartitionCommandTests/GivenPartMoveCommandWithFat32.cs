@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Hst.Core;
@@ -23,9 +24,26 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
 
     /// <summary>
     /// Set unique partition guid of second guid partition table entry to unique partition guid of first entry like
-    /// a cloned partition. Primary and backup partition entries and their checksums are updated.
+    /// a cloned partition.
     /// </summary>
-    private static async Task SetSameUniquePartitionGuid(TestCommandHelper testCommandHelper, string path)
+    private static Task SetSameUniquePartitionGuid(TestCommandHelper testCommandHelper, string path) =>
+        UpdateGptEntries(testCommandHelper, path, true, true,
+            (entries, entrySize) => entries.AsSpan(16, 16).CopyTo(entries.AsSpan(entrySize + 16, 16)));
+
+    /// <summary>
+    /// Set first sector of first partition entry in only primary or backup guid partition table. Setting a different
+    /// first sector makes primary and backup partition entries different.
+    /// </summary>
+    private static Task SetFirstSector(TestCommandHelper testCommandHelper, string path, bool primary,
+        long firstSector) =>
+        UpdateGptEntries(testCommandHelper, path, primary, !primary,
+            (entries, _) => BinaryPrimitives.WriteUInt64LittleEndian(entries.AsSpan(32), (ulong)firstSector));
+
+    /// <summary>
+    /// Update partition entries in primary and backup guid partition table and their checksums.
+    /// </summary>
+    private static async Task UpdateGptEntries(TestCommandHelper testCommandHelper, string path,
+        bool updatePrimary, bool updateBackup, Action<byte[], int> update)
     {
         using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
         var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
@@ -40,7 +58,18 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
 
         var primaryHeader = await ReadSectors(1, 1);
         var backupLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(primaryHeader.AsSpan(32));
-        foreach (var headerLba in new[] { 1L, backupLba })
+        var headerLbas = new List<long>();
+        if (updatePrimary)
+        {
+            headerLbas.Add(1);
+        }
+
+        if (updateBackup)
+        {
+            headerLbas.Add(backupLba);
+        }
+
+        foreach (var headerLba in headerLbas)
         {
             var header = await ReadSectors(headerLba, 1);
             var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
@@ -49,7 +78,7 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
             var entrySize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(84));
             var entries = await ReadSectors(entriesLba, entryCount * entrySize / SectorSize);
 
-            entries.AsSpan(16, 16).CopyTo(entries.AsSpan(entrySize + 16, 16));
+            update(entries, entrySize);
 
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(88), Crc32.Compute(entries));
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), 0);
@@ -60,6 +89,16 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
             stream.Seek(headerLba * SectorSize, SeekOrigin.Begin);
             await stream.WriteAsync(header);
         }
+    }
+
+    private static async Task<byte[]> ReadSector(TestCommandHelper testCommandHelper, string path, long sector)
+    {
+        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var bytes = new byte[SectorSize];
+        stream.Seek(sector * SectorSize, SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(bytes);
+        return bytes;
     }
 
     [Theory]
@@ -229,5 +268,38 @@ public class GivenPartMoveCommandWithFat32 : Fat32PartitionTestBase
         Assert.Equal(newStartSector, (await ReadPartition(testCommandHelper, path, tableType, 2)).StartSector);
         Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin", 2));
         await CheckFileSystem(testCommandHelper, path, tableType, 1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task When_MovingGptPartitionWithDifferentPrimaryAndBackupEntry_Then_ErrorIsReturnedAndNothingIsChanged(
+        bool changePrimary)
+    {
+        // arrange - guid partition table disk with fat32 partition, which primary and backup partition entries are
+        // different
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        var data = CreateFileData(1024 * 1024, 1);
+        await WriteFile(testCommandHelper, path, tableType, "file.bin", data);
+        var partition = await ReadPartition(testCommandHelper, path, tableType);
+        var mbr = await ReadSector(testCommandHelper, path, 0);
+        await SetFirstSector(testCommandHelper, path, changePrimary, 1000);
+
+        // act - move partition
+        var result = await Move(testCommandHelper, path, tableType, StartSector + 80.MB() / SectorSize);
+
+        // assert - move fails before anything is changed
+        Assert.True(result.IsFaulted);
+        Assert.Contains("partition entry", result.Error.Message);
+
+        // assert - partition, hidden sectors and file are unchanged, when changed partition entry is restored
+        await SetFirstSector(testCommandHelper, path, changePrimary, StartSector);
+        Assert.Equal(partition, await ReadPartition(testCommandHelper, path, tableType));
+        Assert.Equal(mbr, await ReadSector(testCommandHelper, path, 0));
+        Assert.Equal(StartSector, await ReadHiddenSectors(testCommandHelper, path, tableType));
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin"));
     }
 }

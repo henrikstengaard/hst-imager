@@ -121,7 +121,11 @@ public class PartMoveCommand : BasicPartitionCommandBase
         }
 
         OnDebugMessage($"Writing {TableName}");
-        await table.Update(partition, _startSector, endSector);
+        var updateResult = await table.Update(partition, _startSector, endSector);
+        if (updateResult.IsFaulted)
+        {
+            return updateResult;
+        }
 
         if (writableMediaResult.Value.IsPhysicalDrive)
         {

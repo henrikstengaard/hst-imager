@@ -303,7 +303,7 @@ Expands or shrinks a partition with FAT32 file system in Master Boot Record or G
 
 The FAT32 file system is checked for errors before it's resized. Use chkdsk or fsck.vfat to repair file systems with errors. Cluster size is kept, so a FAT32 file system must have at least 65525 clusters and at most 268435445 clusters after resizing.
 
-Size is rounded up to whole sectors and must fit in free space up to next partition or end of disk. Size `*` uses all of it.
+Size is rounded up to whole sectors and must fit in free space up to next partition or end of disk. Size `*` uses all of it up to the max size of the FAT32 file system for its cluster size.
 
 Example of displaying usage for resizing a partition in Master Boot Record:
 ```

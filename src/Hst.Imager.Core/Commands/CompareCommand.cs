@@ -227,6 +227,9 @@ namespace Hst.Imager.Core.Commands
                 return new Result(result.Error);
             }
 
+            // bytes processed by verify are used, as data processed events can be sent after verify returns
+            statusBytesProcessed = imageVerifier.BytesProcessed;
+
             // return error, if source with unknown size is empty
             if (compareSize == 0 && statusBytesProcessed == 0)
             {

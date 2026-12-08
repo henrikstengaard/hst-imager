@@ -153,6 +153,9 @@ namespace Hst.Imager.Core.Commands
                 return new Result(result.Error);
             }
 
+            // bytes processed by copy are used, as data processed events can be sent after copy returns
+            statusBytesProcessed = streamCopier.BytesProcessed;
+
             if (writeSize != 0 && statusBytesProcessed != writeSize)
             {
                 return new Result(new Error(

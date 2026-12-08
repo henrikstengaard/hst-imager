@@ -79,6 +79,46 @@ public static class Fat32Resizer
     }
 
     /// <summary>
+    /// Get max size FAT32 file system at offset in stream can be expanded to, which is limited by 32-bit number of
+    /// sectors and max number of clusters for its cluster size.
+    /// </summary>
+    public static async Task<Result<long>> GetMaxSize(Stream stream, long offset, CancellationToken token)
+    {
+        var stateResult = await ReadState(stream, offset, null, token);
+        if (stateResult.IsFaulted)
+        {
+            return new Result<long>(stateResult.Error);
+        }
+
+        var state = stateResult.Value;
+        var layout = state.Layout;
+
+        // current size is valid and sizes larger than max size are not, so max size is found with binary search
+        long low = layout.TotalSectors;
+        long high = uint.MaxValue;
+        if (CreatePlan(state, high).IsSuccess)
+        {
+            return new Result<long>(high * layout.BytesPerSector);
+        }
+
+        while (high - low > 1)
+        {
+            token.ThrowIfCancellationRequested();
+            var middle = low + (high - low) / 2;
+            if (CreatePlan(state, middle).IsSuccess)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return new Result<long>(low * layout.BytesPerSector);
+    }
+
+    /// <summary>
     /// Get min size, which is the smallest number of clusters with room for all used clusters. Bad clusters in kept
     /// clusters can't be used for relocated clusters, while bad clusters after new end are dropped.
     /// </summary>
@@ -464,7 +504,7 @@ public static class Fat32Resizer
         uint shift = 0;
         if (layout.ClusterCount > layout.FatCapacity)
         {
-            for (var fatSizeIncrease = 1L; ; fatSizeIncrease++)
+            for (var fatSizeIncrease = GetMinFatSizeIncrease(old, newTotalSectors); ; fatSizeIncrease++)
             {
                 if (old.NumberOfFats * fatSizeIncrease % old.SectorsPerCluster != 0)
                 {
@@ -529,6 +569,21 @@ public static class Fat32Resizer
     }
 
     /// <summary>
+    /// Get lower bound for increase of file allocation table size, which gives file allocation table room for
+    /// clusters. Increase is solved without rounding clusters down and lowered by a margin, so smallest increase
+    /// found by searching from lower bound is the same as searching from 1, as a larger file allocation table always
+    /// has room for at least as many clusters.
+    /// </summary>
+    private static long GetMinFatSizeIncrease(Fat32Layout old, long newTotalSectors)
+    {
+        var entriesPerSector = old.BytesPerSector / 4.0;
+        var dataSectors = newTotalSectors - old.ReservedSectors - (double)old.NumberOfFats * old.FatSize;
+        var increase = (dataSectors / old.SectorsPerCluster + 2 - old.FatSize * entriesPerSector) /
+                       (entriesPerSector + (double)old.NumberOfFats / old.SectorsPerCluster);
+        return Math.Max(1, (long)Math.Floor(increase) - old.SectorsPerCluster - 2);
+    }
+
+    /// <summary>
     /// Cluster in resized file system is occupied by a cluster keeping its position, which is used or bad.
     /// </summary>
     private static bool IsOccupied(ResizePlan plan, uint[] fat, uint newCluster)
@@ -551,17 +606,19 @@ public static class Fat32Resizer
                 continue;
             }
 
+            // upper 4 bits of entries are reserved and must be kept, when entries are changed
+            var reserved = fat[cluster] & ~EntryMask;
             if (value == BadCluster)
             {
                 if (plan.IsKept(cluster))
                 {
-                    newFat[cluster - plan.Shift] = BadCluster;
+                    newFat[cluster - plan.Shift] = reserved | BadCluster;
                 }
 
                 continue;
             }
 
-            newFat[plan.Map(cluster)] = IsPointer(plan.Old, value) ? plan.Map(value) : value;
+            newFat[plan.Map(cluster)] = reserved | (IsPointer(plan.Old, value) ? plan.Map(value) : value);
         }
 
         return newFat;

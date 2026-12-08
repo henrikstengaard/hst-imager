@@ -66,22 +66,32 @@ public abstract class BasicPartitionTable
     /// <summary>
     /// Change start and end sector of partition.
     /// </summary>
-    public async Task Update(BasicPartition partition, long startSector, long endSector)
+    public async Task<Result> Update(BasicPartition partition, long startSector, long endSector)
     {
-        await WriteEntry(partition, startSector, endSector);
+        var writeResult = await WriteEntry(partition, startSector, endSector);
+        if (writeResult.IsFaulted)
+        {
+            return writeResult;
+        }
+
         await Stream.FlushAsync(CancellationToken.None);
         Partitions = Partitions
             .Select(x => x.Number == partition.Number ? x with { StartSector = startSector, EndSector = endSector } : x)
             .ToList();
+        return new Result();
     }
 
-    protected abstract Task WriteEntry(BasicPartition partition, long startSector, long endSector);
+    /// <summary>
+    /// Write start and end sector of partition in its partition entries. Nothing is written, if an entry isn't
+    /// found.
+    /// </summary>
+    protected abstract Task<Result> WriteEntry(BasicPartition partition, long startSector, long endSector);
 
     /// <summary>
-    /// Partition table has an entry for partition, which can be changed. Checked before partition data is moved, so
-    /// partition table can be updated after moving it.
+    /// Check partition table has entries for partition, which can be changed. Checked before partition data is
+    /// moved, so partition table can be updated after moving it.
     /// </summary>
-    public abstract Task<bool> HasEntry(BasicPartition partition);
+    public abstract Task<Result> CheckEntry(BasicPartition partition);
 
     /// <summary>
     /// Range is within usable sectors and doesn't overlap other partitions than partition or reserved ranges.
@@ -192,8 +202,13 @@ public abstract class BasicPartitionTable
                 firstUsableSector, lastUsableSector, partitions, reservedRanges, geometry));
         }
 
-        public override async Task<bool> HasEntry(BasicPartition partition) =>
-            FindEntry(await ReadSectors(0, 1), partition) >= 0;
+        public override async Task<Result> CheckEntry(BasicPartition partition) =>
+            FindEntry(await ReadSectors(0, 1), partition) >= 0
+                ? new Result()
+                : new Result(CreateEntryNotFoundError(partition));
+
+        private static Error CreateEntryNotFoundError(BasicPartition partition) =>
+            new($"Master Boot Record partition entry for partition number '{partition.Number}' not found");
 
         /// <summary>
         /// Find offset of primary partition entry with start and size of partition or -1, if not found.
@@ -215,13 +230,14 @@ public abstract class BasicPartitionTable
             return -1;
         }
 
-        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
+        protected override async Task<Result> WriteEntry(BasicPartition partition, long startSector,
+            long endSector)
         {
             var sector = await ReadSectors(0, 1);
             var entryOffset = FindEntry(sector, partition);
             if (entryOffset < 0)
             {
-                throw new IOException($"Master Boot Record partition entry for partition {partition.Number} not found");
+                return new Result(CreateEntryNotFoundError(partition));
             }
 
             var newEntry = sector.AsSpan(entryOffset, 16);
@@ -231,6 +247,7 @@ public abstract class BasicPartitionTable
             BinaryPrimitives.WriteUInt32LittleEndian(newEntry[12..], (uint)(endSector - startSector + 1));
 
             await WriteSectors(0, sector);
+            return new Result();
         }
 
         /// <summary>
@@ -288,11 +305,57 @@ public abstract class BasicPartitionTable
                 identities));
         }
 
-        public override async Task<bool> HasEntry(BasicPartition partition)
+        /// <summary>
+        /// Partition entries of primary or backup guid partition table.
+        /// </summary>
+        private record EntriesCopy(string Name, byte[] Header, long HeaderLba, byte[] Entries, int EntryCount,
+            int EntrySize, long EntriesLba);
+
+        public override async Task<Result> CheckEntry(BasicPartition partition)
+        {
+            var (_, error) = await FindEntries(partition);
+            return error == null ? new Result() : new Result(error);
+        }
+
+        /// <summary>
+        /// Read primary and backup partition entries, if backup header is valid, and find entry of partition in them.
+        /// Returns error, if entry isn't found in one of them.
+        /// </summary>
+        private async Task<(IReadOnlyList<(EntriesCopy Copy, int EntryOffset)> Entries, Error Error)> FindEntries(
+            BasicPartition partition)
         {
             var primaryHeader = await ReadSectors(1, 1);
-            var (entries, entryCount, entrySize, _) = await ReadEntries(primaryHeader);
-            return FindEntry(entries, entryCount, entrySize, partition) >= 0;
+            var backupLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(primaryHeader.AsSpan(32));
+            var copies = new List<EntriesCopy> { await ReadEntriesCopy("primary", primaryHeader, 1) };
+
+            var backupHeader = backupLba > 1 && (backupLba + 1) * SectorSize <= Stream.Length
+                ? await ReadSectors(backupLba, 1)
+                : null;
+            if (backupHeader != null && backupHeader.AsSpan(0, 8).SequenceEqual("EFI PART"u8))
+            {
+                copies.Add(await ReadEntriesCopy("backup", backupHeader, backupLba));
+            }
+
+            var entries = new List<(EntriesCopy Copy, int EntryOffset)>();
+            foreach (var copy in copies)
+            {
+                var entryOffset = FindEntry(copy.Entries, copy.EntryCount, copy.EntrySize, partition);
+                if (entryOffset < 0)
+                {
+                    return ([], new Error(
+                        $"Guid Partition Table {copy.Name} partition entry for partition number '{partition.Number}' not found or is different from primary partition entry. Repair Guid Partition Table, before partition is changed"));
+                }
+
+                entries.Add((copy, entryOffset));
+            }
+
+            return (entries, null);
+        }
+
+        private async Task<EntriesCopy> ReadEntriesCopy(string name, byte[] header, long headerLba)
+        {
+            var (entries, entryCount, entrySize, entriesLba) = await ReadEntries(header);
+            return new EntriesCopy(name, header, headerLba, entries, entryCount, entrySize, entriesLba);
         }
 
         /// <summary>
@@ -329,45 +392,43 @@ public abstract class BasicPartitionTable
             return -1;
         }
 
-        protected override async Task WriteEntry(BasicPartition partition, long startSector, long endSector)
+        protected override async Task<Result> WriteEntry(BasicPartition partition, long startSector,
+            long endSector)
         {
-            var primaryHeader = await ReadSectors(1, 1);
-            var backupLba = (long)BinaryPrimitives.ReadUInt64LittleEndian(primaryHeader.AsSpan(32));
-
-            await WriteEntry(primaryHeader, 1, partition, startSector, endSector);
-
-            var backupHeader = await ReadSectors(backupLba, 1);
-            if (backupHeader.AsSpan(0, 8).SequenceEqual("EFI PART"u8))
+            // entries are found in primary and backup partition entries before any of them are written
+            var (entries, error) = await FindEntries(partition);
+            if (error != null)
             {
-                await WriteEntry(backupHeader, backupLba, partition, startSector, endSector);
+                return new Result(error);
             }
+
+            foreach (var (copy, entryOffset) in entries)
+            {
+                await WriteEntry(copy, entryOffset, startSector, endSector);
+            }
+
+            return new Result();
         }
 
         /// <summary>
-        /// Write partition entry in partition entries of header and update checksums of header.
+        /// Write partition entry in partition entries and update checksums of header.
         /// </summary>
-        private async Task WriteEntry(byte[] header, long headerLba, BasicPartition partition, long startSector,
-            long endSector)
+        private async Task WriteEntry(EntriesCopy copy, int entryOffset, long startSector, long endSector)
         {
+            var header = copy.Header;
+            var entries = copy.Entries;
             var headerSize = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
-            var (entries, entryCount, entrySize, entriesLba) = await ReadEntries(header);
-            var entryOffset = FindEntry(entries, entryCount, entrySize, partition);
-            if (entryOffset < 0)
-            {
-                throw new IOException(
-                    $"Guid Partition Table partition entry for partition {partition.Number} not found");
-            }
 
             BinaryPrimitives.WriteUInt64LittleEndian(entries.AsSpan(entryOffset + 32), (ulong)startSector);
             BinaryPrimitives.WriteUInt64LittleEndian(entries.AsSpan(entryOffset + 40), (ulong)endSector);
 
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(88),
-                Crc32.Compute(entries.AsSpan(0, entryCount * entrySize)));
+                Crc32.Compute(entries.AsSpan(0, copy.EntryCount * copy.EntrySize)));
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), 0);
             BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(16), Crc32.Compute(header.AsSpan(0, headerSize)));
 
-            await WriteSectors(entriesLba, entries);
-            await WriteSectors(headerLba, header);
+            await WriteSectors(copy.EntriesLba, entries);
+            await WriteSectors(copy.HeaderLba, header);
         }
     }
 }

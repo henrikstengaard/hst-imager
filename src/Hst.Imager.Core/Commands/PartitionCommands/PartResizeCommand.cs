@@ -95,6 +95,23 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 : media.Size.ResolveSize(_size);
             newEndSector = newStartSector + (requestedSize + sectorSize - 1) / sectorSize - 1;
         }
+        else if (await Fat32Resizer.HasFileSystem(stream, partition.StartSector * sectorSize, token))
+        {
+            // size 0 uses all space available up to max size FAT32 file system supports
+            var maxSizeResult = await Fat32Resizer.GetMaxSize(stream, partition.StartSector * sectorSize, token);
+            if (maxSizeResult.IsFaulted)
+            {
+                return new Result(maxSizeResult.Error);
+            }
+
+            var maxSectors = maxSizeResult.Value / sectorSize;
+            if (newEndSector - newStartSector + 1 > maxSectors)
+            {
+                newEndSector = newStartSector + maxSectors - 1;
+                OnInformationMessage(
+                    $"- Size is limited to max size '{maxSizeResult.Value.FormatBytes()}' ({maxSizeResult.Value} bytes) of FAT32 file system");
+            }
+        }
 
         if (newEndSector < newStartSector)
         {
@@ -137,7 +154,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
         if (dryRunResult.IsFaulted)
         {
             return new Result(newSize < oldSize
-                ? await AddMinSize(dryRunResult.Error, stream, offset, token)
+                ? await AddMinSize(dryRunResult.Error, stream, offset, sectorSize, token)
                 : dryRunResult.Error);
         }
 
@@ -171,7 +188,13 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return resizeResult;
             }
 
-            partition = await UpdateTable(table, partition, partition.StartSector, newSectors);
+            var shrunkResult = await UpdateTable(table, partition, partition.StartSector, newSectors);
+            if (shrunkResult.IsFaulted)
+            {
+                return new Result(shrunkResult.Error);
+            }
+
+            partition = shrunkResult.Value;
 
             var moveResult = await MoveData(stream, table, partition.StartSector, newStartSector, newSize,
                 CancellationToken.None);
@@ -180,7 +203,11 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return moveResult;
             }
 
-            await UpdateTable(table, partition, newStartSector, newSectors);
+            var movedResult = await UpdateTable(table, partition, newStartSector, newSectors);
+            if (movedResult.IsFaulted)
+            {
+                return new Result(movedResult.Error);
+            }
         }
         else
         {
@@ -191,7 +218,13 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return moveResult;
             }
 
-            partition = await UpdateTable(table, partition, newStartSector, partition.Sectors);
+            var movedResult = await UpdateTable(table, partition, newStartSector, partition.Sectors);
+            if (movedResult.IsFaulted)
+            {
+                return new Result(movedResult.Error);
+            }
+
+            partition = movedResult.Value;
 
             var resizeResult = await Resize(stream, newStartSector * sectorSize, newSize, progress);
             if (resizeResult.IsFaulted)
@@ -199,7 +232,11 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 return resizeResult;
             }
 
-            await UpdateTable(table, partition, newStartSector, newSectors);
+            var expandedResult = await UpdateTable(table, partition, newStartSector, newSectors);
+            if (expandedResult.IsFaulted)
+            {
+                return new Result(expandedResult.Error);
+            }
         }
 
         OnInformationMessage(
@@ -216,18 +253,20 @@ public class PartResizeCommand : BasicPartitionCommandBase
     /// <summary>
     /// Update start sector and number of sectors of partition in partition table, if they are changed.
     /// </summary>
-    private async Task<BasicPartition> UpdateTable(BasicPartitionTable table, BasicPartition partition,
+    private async Task<Result<BasicPartition>> UpdateTable(BasicPartitionTable table, BasicPartition partition,
         long startSector, long sectors)
     {
         var endSector = startSector + sectors - 1;
         if (partition.StartSector == startSector && partition.EndSector == endSector)
         {
-            return partition;
+            return new Result<BasicPartition>(partition);
         }
 
         OnDebugMessage($"Writing {TableName}");
-        await table.Update(partition, startSector, endSector);
-        return partition with { StartSector = startSector, EndSector = endSector };
+        var updateResult = await table.Update(partition, startSector, endSector);
+        return updateResult.IsFaulted
+            ? new Result<BasicPartition>(updateResult.Error)
+            : new Result<BasicPartition>(partition with { StartSector = startSector, EndSector = endSector });
     }
 
     private async Task<Result> Resize(Stream stream, long offset, long newSize,
@@ -243,14 +282,20 @@ public class PartResizeCommand : BasicPartitionCommandBase
     /// Add min size to error, when partition can't be shrunk to new size. Error isn't changed, if min size can't be
     /// calculated, e.g. when file system has errors.
     /// </summary>
-    private async Task<Error> AddMinSize(Error error, Stream stream, long offset, CancellationToken token)
+    private async Task<Error> AddMinSize(Error error, Stream stream, long offset, int sectorSize,
+        CancellationToken token)
     {
         OnStageChanged("Calculating min size");
 
         var minSizeResult = await Fat32Resizer.GetMinSize(stream, offset, token);
-        return minSizeResult.IsFaulted
-            ? error
-            : new Error(
-                $"{error.Message}. Min size of partition number '{_partitionNumber}' is '{minSizeResult.Value.FormatBytes()}' ({minSizeResult.Value} bytes)");
+        if (minSizeResult.IsFaulted)
+        {
+            return error;
+        }
+
+        // min size is rounded up to whole sectors like part min size command
+        var minSize = (minSizeResult.Value + sectorSize - 1) / sectorSize * sectorSize;
+        return new Error(
+            $"{error.Message}. Min size of partition number '{_partitionNumber}' is '{minSize.FormatBytes()}' ({minSize} bytes)");
     }
 }

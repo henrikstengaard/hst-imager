@@ -19,7 +19,6 @@
         private readonly int retries;
         private readonly bool force;
         private readonly System.Timers.Timer timer;
-        private readonly object dataProcessedLock = new();
         private DataProcessedEventArgs dataProcessedEventArgs;
 
         public event EventHandler<DataProcessedEventArgs> DataProcessed;
@@ -42,21 +41,23 @@
         }
         
         /// <summary>
-        /// Send latest data processed. Data processed is taken and sent within a lock, so data processed taken by
-        /// timer thread is sent before final data processed, which is sent before copy returns.
+        /// Bytes processed by last copy. Set before copy returns, so it can be used to check bytes processed instead
+        /// of data processed events, which timer thread can send after final data processed event.
+        /// </summary>
+        public long BytesProcessed { get; private set; }
+
+        /// <summary>
+        /// Send latest data processed, which is taken atomically, so it's only sent once.
         /// </summary>
         private void SendDataProcessed(object sender, EventArgs args)
         {
-            lock (dataProcessedLock)
+            var eventArgs = Interlocked.Exchange(ref dataProcessedEventArgs, null);
+            if (eventArgs == null)
             {
-                var eventArgs = Interlocked.Exchange(ref dataProcessedEventArgs, null);
-                if (eventArgs == null)
-                {
-                    return;
-                }
-
-                DataProcessed?.Invoke(this, eventArgs);
+                return;
             }
+
+            DataProcessed?.Invoke(this, eventArgs);
         }
 
         /// <summary>
@@ -110,6 +111,7 @@
             timer.Start();
 
             long bytesProcessed = 0;
+            BytesProcessed = 0;
             var bytesRead = 0;
             bool endOfStream;
             do
@@ -240,6 +242,7 @@
 
             timer.Stop();
             stopwatch.Stop();
+            BytesProcessed = bytesProcessed;
 
             OnDataProcessed(size == 0, 100, bytesProcessed, 0, size, stopwatch.Elapsed, TimeSpan.Zero, stopwatch.Elapsed, 0);
 

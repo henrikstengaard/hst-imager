@@ -90,6 +90,58 @@ public class GivenPartResizeCommandWithFat32 : Fat32PartitionTestBase
         }
     }
 
+    /// <summary>
+    /// Read entries of first file allocation table.
+    /// </summary>
+    private static async Task<uint[]> ReadFat(TestCommandHelper testCommandHelper, string path,
+        PartitionTableType tableType)
+    {
+        var layout = await ReadLayout(testCommandHelper, path, tableType);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var fat = new byte[layout.FatSize * layout.BytesPerSector];
+        stream.Seek(startSector * SectorSize + layout.GetFatOffset(0), SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(fat);
+        var entries = new uint[layout.MaxCluster + 1];
+        for (var cluster = 0; cluster < entries.Length; cluster++)
+        {
+            entries[cluster] = BinaryPrimitives.ReadUInt32LittleEndian(fat.AsSpan(cluster * 4));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Set reserved upper 4 bits of used entries in file allocation tables.
+    /// </summary>
+    private static async Task SetReservedBits(TestCommandHelper testCommandHelper, string path,
+        PartitionTableType tableType, uint reservedBits)
+    {
+        var layout = await ReadLayout(testCommandHelper, path, tableType);
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
+        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var fat = new byte[layout.FatSize * layout.BytesPerSector];
+        stream.Seek(startSector * SectorSize + layout.GetFatOffset(0), SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(fat);
+
+        for (var cluster = 2; cluster <= layout.MaxCluster; cluster++)
+        {
+            var entry = BinaryPrimitives.ReadUInt32LittleEndian(fat.AsSpan(cluster * 4));
+            if ((entry & 0x0FFFFFFF) != 0)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(fat.AsSpan(cluster * 4), reservedBits | entry);
+            }
+        }
+
+        for (var fatNumber = 0; fatNumber < layout.NumberOfFats; fatNumber++)
+        {
+            stream.Seek(startSector * SectorSize + layout.GetFatOffset(fatNumber), SeekOrigin.Begin);
+            await stream.WriteAsync(fat);
+        }
+    }
+
     private static async Task<byte[]> ReadSector(TestCommandHelper testCommandHelper, string path, long sector)
     {
         using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
@@ -516,5 +568,75 @@ public class GivenPartResizeCommandWithFat32 : Fat32PartitionTestBase
         Assert.Equal(StartSector + minSizeCommand.MinSize / SectorSize - 1, endSector);
         await CheckFileSystem(testCommandHelper, path, tableType);
         Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "large.bin"));
+    }
+
+    [Fact]
+    public async Task When_GettingMaxSize_Then_FileSystemCanBeExpandedToMaxSizeButNotLarger()
+    {
+        // arrange - disk with fat32 partition with 512 bytes clusters, which max size is limited by max clusters
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        var stream = Helpers.MediaHelper.GetStreamFromMedia(media);
+        var offset = StartSector * SectorSize;
+
+        // act - get max size
+        var maxSizeResult = await Fat32Resizer.GetMaxSize(stream, offset, default);
+
+        // assert - file system can be expanded to max size, but not one cluster more
+        Assert.True(maxSizeResult.IsSuccess, maxSizeResult.Error?.Message);
+        Assert.True(maxSizeResult.Value > 64.MB());
+        Assert.True(maxSizeResult.Value <= ((long)uint.MaxValue + 1) * SectorSize);
+        Assert.True((await Fat32Resizer.Resize(stream, offset, maxSizeResult.Value, true, null, default)).IsSuccess);
+        Assert.True((await Fat32Resizer.Resize(stream, offset, maxSizeResult.Value + 512, true, null, default))
+            .IsFaulted);
+    }
+
+    [Fact]
+    public async Task When_CheckingResizeToAllAvailableSpaceLargerThanFat32Supports_Then_SizeIsLimitedToMaxSize()
+    {
+        // arrange - 200 GB disk with fat32 partition with 512 bytes clusters, which supports max 128 GB
+        var tableType = PartitionTableType.GuidPartitionTable;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 200L * 1024 * 1024 * 1024, tableType, 512,
+            (StartSector, 64.MB() / SectorSize));
+
+        // act - check resizing partition with size 0 using all available space
+        var result = await Resize(testCommandHelper, path, tableType, 0, checkOnly: true);
+
+        // assert - check succeeds, as size is limited to max size of fat32 file system
+        Assert.True(result.IsSuccess, result.Error?.Message);
+    }
+
+    [Theory]
+    [InlineData(40)]
+    [InlineData(128)]
+    public async Task When_ResizingFileSystemWithReservedBitsInFatEntries_Then_ReservedBitsAreKept(int sizeMb)
+    {
+        // arrange - disk with fat32 partition with a file and reserved bits set in used file allocation table
+        // entries. shrinking to 40 MB keeps file allocation table, expanding to 128 MB enlarges it
+        var tableType = PartitionTableType.MasterBootRecord;
+        var path = $"{Guid.NewGuid()}.img";
+        using var testCommandHelper = new TestCommandHelper();
+        await CreateDisk(testCommandHelper, path, 160.MB(), tableType, 512, (StartSector, 64.MB() / SectorSize));
+        var data = CreateFileData(1024 * 1024, 3);
+        await WriteFile(testCommandHelper, path, tableType, "file.bin", data);
+        await SetReservedBits(testCommandHelper, path, tableType, 0x50000000);
+
+        // act - resize partition
+        var result = await Resize(testCommandHelper, path, tableType, sizeMb * 1024L * 1024);
+
+        // assert - used entries keep their reserved bits and file is kept
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var usedEntries = (await ReadFat(testCommandHelper, path, tableType))
+            .Skip(2)
+            .Where(x => (x & 0x0FFFFFFF) != 0)
+            .ToList();
+        Assert.True(usedEntries.Count > 1024 * 1024 / 512);
+        Assert.All(usedEntries, x => Assert.Equal(0x50000000U, x & 0xF0000000));
+        Assert.Equal(data, await ReadFile(testCommandHelper, path, tableType, "file.bin"));
     }
 }
