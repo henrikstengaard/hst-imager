@@ -3,15 +3,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Imager.Core.Extensions;
-using Hst.Imager.Core.FileSystems.Fat32;
+using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Helpers;
 using Microsoft.Extensions.Logging;
 
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Move partition with FAT32 file system in master boot record or guid partition table keeping its size. Partition
-/// data is moved and FAT32 file system in partition is updated with new start sector. Partitions with other file
+/// Move partition with FAT32 or NTFS file system in master boot record or guid partition table keeping its size.
+/// Partition data is moved and file system in partition is updated with new start sector. Partitions with other file
 /// systems can't be moved, as their file systems also store the start sector.
 /// </summary>
 public class PartMoveCommand : BasicPartitionCommandBase
@@ -29,7 +29,7 @@ public class PartMoveCommand : BasicPartitionCommandBase
     /// <param name="path">Path to physical drive or image file.</param>
     /// <param name="partitionNumber">Partition number starting from 1.</param>
     /// <param name="startSector">New start sector of partition.</param>
-    /// <param name="checkOnly">Only check FAT32 file system in partition without moving it. New start sector isn't
+    /// <param name="checkOnly">Only check file system in partition without moving it. New start sector isn't
     /// checked, as it can be used by another partition, which is moved first.</param>
     public PartMoveCommand(ILogger<PartMoveCommand> logger, ICommandHelper commandHelper,
         IEnumerable<IPhysicalDrive> physicalDrives, PartitionTableType tableType, string path, int partitionNumber,
@@ -76,18 +76,18 @@ public class PartMoveCommand : BasicPartitionCommandBase
         var partition = partitionResult.Value;
         var offset = partition.StartSector * table.SectorSize;
 
-        // other file systems like NTFS and exFAT also store start sector, which isn't updated
-        if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
+        // other file systems like exFAT also store start sector, which isn't updated
+        var resizer = await FileSystemResizers.Find(stream, offset, token);
+        if (resizer == null)
         {
             return new Result(new Error(
-                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system. Only partitions with FAT32 file system can be moved"));
+                $"Partition number '{_partitionNumber}' doesn't contain a {FileSystemResizers.SupportedFileSystemsText} file system. Only partitions with {FileSystemResizers.SupportedFileSystemsText} file system can be moved"));
         }
 
         if (_checkOnly)
         {
             OnStageChanged("Checking file system");
-            var checkResult = await Fat32Resizer.GetMinSize(stream, offset, token);
-            return checkResult.IsFaulted ? new Result(checkResult.Error) : new Result();
+            return await resizer.Check(stream, offset, token);
         }
 
         var endSector = _startSector + partition.Sectors - 1;
