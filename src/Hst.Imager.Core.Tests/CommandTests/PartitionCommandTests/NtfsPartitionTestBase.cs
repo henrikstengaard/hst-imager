@@ -189,6 +189,41 @@ public abstract class NtfsPartitionTestBase
         return volume.MftRuns.Where(x => !x.IsSparse).Max(x => x.Lcn.Value + x.Length - 1);
     }
 
+    /// <summary>
+    /// Read MFT record of NTFS file system in partition.
+    /// </summary>
+    protected static async Task<NtfsFileRecord> ReadRecord(TestCommandHelper testCommandHelper, string path,
+        PartitionTableType tableType, long recordNumber, int partitionNumber = 1)
+    {
+        var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType, partitionNumber);
+        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        var stream = MediaHelper.GetStreamFromMedia(media);
+        var volume = (await NtfsVolume.Open(stream, startSector * SectorSize, CancellationToken.None)).Value;
+        var result = await volume.ReadRecord(recordNumber, CancellationToken.None);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        return result.Value;
+    }
+
+    /// <summary>
+    /// Read all files in file system.
+    /// </summary>
+    protected static async Task<Dictionary<string, byte[]>> ReadFiles(TestCommandHelper testCommandHelper,
+        string path, PartitionTableType tableType, int partitionNumber = 1)
+    {
+        var files = new Dictionary<string, byte[]>();
+        await UseFileSystem(testCommandHelper, path, tableType, partitionNumber, false, fileSystem =>
+        {
+            foreach (var name in fileSystem.GetFiles("", "*", SearchOption.AllDirectories))
+            {
+                using var stream = fileSystem.OpenFile(name, FileMode.Open, FileAccess.Read);
+                using var memoryStream = new MemoryStream();
+                stream.CopyTo(memoryStream);
+                files[name] = memoryStream.ToArray();
+            }
+        });
+        return files;
+    }
+
     protected static byte[] CreateFileData(int size, int seed)
     {
         var data = new byte[size];
