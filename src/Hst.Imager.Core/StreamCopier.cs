@@ -40,15 +40,24 @@
             dataProcessedEventArgs = null;
         }
         
+        /// <summary>
+        /// Bytes processed by last copy. Set before copy returns, so it can be used to check bytes processed instead
+        /// of data processed events, which timer thread can send after final data processed event.
+        /// </summary>
+        public long BytesProcessed { get; private set; }
+
+        /// <summary>
+        /// Send latest data processed, which is taken atomically, so it's only sent once.
+        /// </summary>
         private void SendDataProcessed(object sender, EventArgs args)
         {
-            if (dataProcessedEventArgs == null)
+            var eventArgs = Interlocked.Exchange(ref dataProcessedEventArgs, null);
+            if (eventArgs == null)
             {
                 return;
             }
 
-            DataProcessed?.Invoke(this, dataProcessedEventArgs);
-            dataProcessedEventArgs = null;
+            DataProcessed?.Invoke(this, eventArgs);
         }
 
         /// <summary>
@@ -102,6 +111,7 @@
             timer.Start();
 
             long bytesProcessed = 0;
+            BytesProcessed = 0;
             var bytesRead = 0;
             bool endOfStream;
             do
@@ -232,6 +242,7 @@
 
             timer.Stop();
             stopwatch.Stop();
+            BytesProcessed = bytesProcessed;
 
             OnDataProcessed(size == 0, 100, bytesProcessed, 0, size, stopwatch.Elapsed, TimeSpan.Zero, stopwatch.Elapsed, 0);
 
@@ -262,8 +273,9 @@
         private void OnDataProcessed(bool indeterminate, double percentComplete, long bytesProcessed, long bytesRemaining, long bytesTotal,
             TimeSpan timeElapsed, TimeSpan timeRemaining, TimeSpan timeTotal, long bytesPerSecond)
         {
-            dataProcessedEventArgs = new DataProcessedEventArgs(indeterminate, percentComplete, bytesProcessed,
-                bytesRemaining, bytesTotal, timeElapsed, timeRemaining, timeTotal, bytesPerSecond);
+            Interlocked.Exchange(ref dataProcessedEventArgs, new DataProcessedEventArgs(indeterminate,
+                percentComplete, bytesProcessed, bytesRemaining, bytesTotal, timeElapsed, timeRemaining, timeTotal,
+                bytesPerSecond));
                         
             if (percentComplete >= 100)
             {

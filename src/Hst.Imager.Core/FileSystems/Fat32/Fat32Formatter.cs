@@ -36,6 +36,11 @@ public static class Fat32Formatter
         
         var volumeId = GetVolumeId();
 
+        // volume label in boot sector and root directory must be equal including padding with spaces to 11 bytes,
+        // otherwise fsck.vfat reports labels are different. volume without label uses "NO NAME" in boot sector
+        var validVolumeLabel = Fat32FileNameHelper.MakeValidVolumeLabel(volumeLabel);
+        var hasVolumeLabel = validVolumeLabel.Trim().Length > 0;
+
         var sectorCount = size / bytesPerSector;
 
         switch (sectorCount)
@@ -91,7 +96,7 @@ public static class Fat32Formatter
             Reserved1 = 0,
             bBootSig = 0x29,
             dBS_VolID = volumeId,
-            sVolLab = Encoding.ASCII.GetBytes(Fat32FileNameHelper.MakeValidVolumeLabel(volumeLabel)),
+            sVolLab = Encoding.ASCII.GetBytes((hasVolumeLabel ? validVolumeLabel : "NO NAME").PadRight(11)),
             sBS_FilSysType = Encoding.ASCII.GetBytes("FAT32   "),
             ExecutableCode = new byte[420],
             BootRecordSignature = new byte[] { 0x55, 0xaa }
@@ -170,10 +175,15 @@ public static class Fat32Formatter
             await stream.WriteBytes(firstFatSectorBytes);
         }
 
+        if (!hasVolumeLabel)
+        {
+            return;
+        }
+
         // create volume id entry
         var volumeIdEntry = new Fat32Entry
         {
-            Name = Fat32FileNameHelper.MakeValidVolumeLabel(volumeLabel),
+            Name = validVolumeLabel,
             Attribute = 8,
             CreationDate = DateTime.Now
         };

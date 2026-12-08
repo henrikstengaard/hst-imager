@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using DiscUtils;
@@ -59,6 +61,15 @@ public static class MbrPartitionTableReader
             Sectors = totalSectors,
             Cylinders = 0,
             Partitions = mbrPartitions,
+            ExtendedPartitions = (await ReadExtendedPartitions(disk.Content, disk.SectorSize))
+                .Select(x => new PartitionTableReservedInfo
+                {
+                    StartOffset = x.StartSector * disk.SectorSize,
+                    EndOffset = (x.EndSector + 1) * disk.SectorSize - 1,
+                    StartSector = x.StartSector,
+                    EndSector = x.EndSector,
+                    Size = (x.EndSector - x.StartSector + 1) * disk.SectorSize
+                }).ToList(),
             Reserved = new PartitionTableReservedInfo
             {
                 StartOffset = 0,
@@ -76,6 +87,36 @@ public static class MbrPartitionTableReader
         };
     }
     
+    /// <summary>
+    /// Partition types of extended partitions, which contain logical partitions.
+    /// </summary>
+    private static readonly byte[] ExtendedPartitionTypes = [0x05, 0x0f, 0x85];
+
+    /// <summary>
+    /// Read start and end sector of extended partitions from primary partition entries in master boot record.
+    /// </summary>
+    public static async Task<IReadOnlyList<(long StartSector, long EndSector)>> ReadExtendedPartitions(
+        Stream stream, int sectorSize)
+    {
+        var sector = new byte[sectorSize];
+        stream.Seek(0, SeekOrigin.Begin);
+        await stream.ReadExactlyAsync(sector);
+
+        var extendedPartitions = new List<(long StartSector, long EndSector)>();
+        for (var i = 0; i < 4; i++)
+        {
+            var entry = sector.AsSpan(0x1be + i * 16, 16);
+            var startSector = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
+            var sectors = BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]);
+            if (ExtendedPartitionTypes.Contains(entry[4]) && sectors > 0)
+            {
+                extendedPartitions.Add((startSector, (long)startSector + sectors - 1));
+            }
+        }
+
+        return extendedPartitions;
+    }
+
     private static async Task<PartitionInfo> ReadMbrPartitionInfo(int mbrPartitionNumber, VirtualDisk disk,
         BiosPartitionInfo biosPartitionInfo)
     {

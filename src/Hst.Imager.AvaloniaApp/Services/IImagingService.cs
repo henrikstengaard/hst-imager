@@ -41,10 +41,10 @@ public interface IImagingService
     Task PartitionAsync(PartitionPlan plan, IProgress<ProgressModel> progress, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Get min size in bytes partition in rigid disk block at path can be resized to without changing it. Checks file
-    /// system in partition, so it can take a while for large partitions.
+    /// Get min size in bytes partition in rigid disk block, master boot record or guid partition table at path can be
+    /// resized to without changing it. Checks file system in partition, so it can take a while for large partitions.
     /// </summary>
-    Task<long> GetMinPartitionSizeAsync(string path, bool byteswap, int partitionNumber,
+    Task<long> GetMinPartitionSizeAsync(string path, bool byteswap, PartitionTableType tableType, int partitionNumber,
         CancellationToken cancellationToken);
 
     /// <summary>

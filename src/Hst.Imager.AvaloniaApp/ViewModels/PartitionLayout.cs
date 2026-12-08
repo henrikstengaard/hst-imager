@@ -1303,6 +1303,9 @@ public class PartitionLayout
     private readonly List<PartitionEntryViewModel> _partitions = [];
     private readonly List<PartitionEntryViewModel> _deletedPartitions = [];
     private readonly List<ReservedArea> _reservedAreas = [];
+
+    // extended master boot record partitions with start and end offset (exclusive)
+    private readonly List<(long Start, long End)> _extendedPartitions = [];
     private readonly List<RdbFileSystemEntry> _fileSystems = [];
     private readonly List<RdbFileSystemEntry> _deletedFileSystems = [];
 
@@ -1323,6 +1326,11 @@ public class PartitionLayout
 
     public PartitionTableType TableType { get; }
     public bool IsRdb => TableType == PartitionTableType.RigidDiskBlock;
+
+    /// <summary>
+    /// Sector size of disk, which master boot record and guid partition table partitions are moved in.
+    /// </summary>
+    public int SectorSize { get; private set; } = 512;
     public bool HasPartitionTable => TableType != PartitionTableType.None;
 
     /// <summary>
@@ -1681,6 +1689,8 @@ public class PartitionLayout
             : 0;
         var layout = CreateBasicLayout(tableType, diskSize, false,
             rdbSize > 0 ? AlignUp(rdbSize + RdbMbrGap, MiB) : MiB);
+        if (partitionTablePart.DiskGeometry?.BytesPerSector > 0)
+            layout.SectorSize = partitionTablePart.DiskGeometry.BytesPerSector;
         if (rdbSize > 0)
         {
             var rdbStart = Math.Min(diskInfo.RigidDiskBlock!.RdbBlockLo * 512L, rdbSize);
@@ -1690,9 +1700,12 @@ public class PartitionLayout
         foreach (var part in (partitionTablePart.Parts ?? []).Where(x => x.PartType == PartType.Partition))
         {
             var existingBiosType = int.TryParse(part.BiosType, out var biosType) ? biosType : (int?)null;
+            var isFat32Resizable = IsFat32Resizable(tableType, part);
             var entry = new PartitionEntryViewModel(tableType, false)
             {
                 Number = part.PartitionNumber,
+                ResizableSize = isFat32Resizable ? part.EndOffset - part.StartOffset + 1 : null,
+                MovableStart = isFat32Resizable ? part.StartOffset : null,
                 ExistingFileSystem = FormatExistingFileSystem(part),
                 UsedSize = GetUsedSize(part),
                 ExistingBiosType = existingBiosType,
@@ -1706,7 +1719,44 @@ public class PartitionLayout
             layout.AddEntry(entry);
         }
 
+        if (tableType == PartitionTableType.MasterBootRecord)
+            layout._extendedPartitions.AddRange((diskInfo.PartitionTables?
+                    .FirstOrDefault(x => x.Type == PartitionTableType.MasterBootRecord)?.ExtendedPartitions ?? [])
+                .Select(x => (x.StartOffset, x.EndOffset + 1)));
+
         return layout;
+    }
+
+    /// <summary>
+    /// Areas reserved by other partition tables and areas in extended master boot record partitions, which can't be
+    /// used by partitions.
+    /// </summary>
+    private IEnumerable<ReservedArea> ReservedAreas => _reservedAreas.Concat(GetExtendedPartitionAreas());
+
+    /// <summary>
+    /// Get areas in extended master boot record partitions, which aren't used by existing logical partitions, e.g.
+    /// extended boot records before logical partitions. Space of deleted logical partitions stays in extended
+    /// partition, so primary partitions can't be moved or resized into extended partitions.
+    /// </summary>
+    private IEnumerable<ReservedArea> GetExtendedPartitionAreas()
+    {
+        foreach (var (start, end) in _extendedPartitions)
+        {
+            var position = start;
+            foreach (var logical in _partitions
+                         .Where(x => x.IsExisting && x.Start >= start && x.Start < end)
+                         .OrderBy(x => x.Start))
+            {
+                if (logical.Start > position)
+                    yield return new ReservedArea(position, logical.Start - position, "Extended partition",
+                        PartitionTableType.MasterBootRecord);
+                position = Math.Max(position, logical.End);
+            }
+
+            if (end > position)
+                yield return new ReservedArea(position, end - position, "Extended partition",
+                    PartitionTableType.MasterBootRecord);
+        }
     }
 
     private static PartitionLayout FromRigidDiskBlock(RigidDiskBlock rigidDiskBlock, long diskSize,
@@ -1770,6 +1820,14 @@ public class PartitionLayout
         RdbPartitionFileSystemHelper.IsSupported(partitionBlock.DosType) &&
         IsAlignedToCylinders(partitionBlock, cylinderSize);
 
+    /// <summary>
+    /// Partitions with FAT32 file system can be moved and resized including their file system. Logical master boot
+    /// record partitions can't.
+    /// </summary>
+    private static bool IsFat32Resizable(PartitionTableType tableType, PartInfo part) =>
+        string.Equals(part.FileSystem, "FAT32", StringComparison.OrdinalIgnoreCase) &&
+        (tableType == PartitionTableType.GuidPartitionTable || part.IsPrimary);
+
     private static RdbPartitionProperties GetRdbProperties(PartitionBlock partitionBlock) => new(
         partitionBlock.NumBuffer, partitionBlock.MaxTransfer, partitionBlock.Mask, partitionBlock.BootPriority,
         partitionBlock.NoMount, partitionBlock.Reserved, partitionBlock.PreAlloc,
@@ -1830,7 +1888,7 @@ public class PartitionLayout
         // area used by partition table before usable area. master boot record in a hybrid disk only uses sectors before
         // rigid disk block, which shows its own area. existing partitions can start before usable area
         var tableEnd = _partitions.Select(x => x.Start)
-            .Concat(_reservedAreas.Select(x => x.Start).Where(x => x < UsableStart))
+            .Concat(ReservedAreas.Select(x => x.Start).Where(x => x < UsableStart))
             .Append(UsableStart)
             .Min();
         if (tableEnd > TableStart)
@@ -1840,7 +1898,7 @@ public class PartitionLayout
         // partitions and areas reserved by other partition tables, which can be outside usable area
         var occupied = _partitions
             .Select(x => Segment(x.Start, x.Size, x))
-            .Concat(_reservedAreas.Select(x => Segment(x.Start, x.Size, null, x)))
+            .Concat(ReservedAreas.Select(x => Segment(x.Start, x.Size, null, x)))
             .OrderBy(x => x.Start);
 
         var position = UsableStart;
@@ -1869,7 +1927,7 @@ public class PartitionLayout
     /// Unallocated space available for partitions in usable area of partition table.
     /// </summary>
     public long FreeSpace => GetFreeSpace(_partitions.Select(x => (x.Start, x.End))
-        .Concat(_reservedAreas.Select(x => (x.Start, End: x.Start + x.Size))));
+        .Concat(ReservedAreas.Select(x => (x.Start, End: x.Start + x.Size))));
 
     /// <summary>
     /// Unallocated space available for partitions in master boot record, when rigid disk block of size is
@@ -1877,7 +1935,7 @@ public class PartitionLayout
     /// </summary>
     public long GetFreeSpaceWithRigidDiskBlock(long rdbSize) => GetFreeSpace(_partitions
         .Select(x => (x.Start, x.End))
-        .Concat(_reservedAreas.Where(x => x.TableType != PartitionTableType.RigidDiskBlock)
+        .Concat(ReservedAreas.Where(x => x.TableType != PartitionTableType.RigidDiskBlock)
             .Select(x => (x.Start, End: x.Start + x.Size)))
         .Append((0, AlignUp(rdbSize + RdbMbrGap, MiB))));
 
@@ -1924,7 +1982,7 @@ public class PartitionLayout
         var position = UsableStart;
         foreach (var (start, end) in _partitions.Where(x => !ReferenceEquals(x, partition))
                      .Select(x => (x.Start, x.End))
-                     .Concat(_reservedAreas.Select(x => (x.Start, End: x.Start + x.Size)))
+                     .Concat(ReservedAreas.Select(x => (x.Start, End: x.Start + x.Size)))
                      .OrderBy(x => x.Start))
         {
             AddGap(position, Math.Min(start, UsableEnd));
@@ -1945,7 +2003,7 @@ public class PartitionLayout
         var upper = UsableEnd;
         foreach (var other in _partitions.Where(x => !ReferenceEquals(x, partition))
                      .Select(x => (x.Start, x.End))
-                     .Concat(_reservedAreas.Select(x => (x.Start, End: x.Start + x.Size))))
+                     .Concat(ReservedAreas.Select(x => (x.Start, End: x.Start + x.Size))))
         {
             if (other.End <= partition.Start)
                 lower = Math.Max(lower, other.End);
@@ -2321,7 +2379,7 @@ public class PartitionLayout
         ResizeRdbSize = IsRdbResized ? UsableEnd : null,
         IsRdbShrunk = IsRdbShrunk,
         DiskSize = DiskSize,
-        CylinderSize = IsRdb ? Alignment : 512,
+        CylinderSize = IsRdb ? Alignment : SectorSize,
         DeletePartitionNumbers = _deletedPartitions
             .Concat(_partitions.Where(x => x.RequiresTypeChange))
             .Where(x => x.Number.HasValue)

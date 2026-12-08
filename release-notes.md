@@ -17,6 +17,8 @@ Hst Imager Gui:
 - Add partitions in PiStorm Rigid Disk Blocks to targets for scanning, repairing and salvaging file systems in recovery page.
 - Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
 - Add moving existing Rigid Disk Block partitions to partition page by dragging them or using cut and paste. New and existing partitions can be moved over other partitions, if there's room for them on the other side.
+- Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with FAT32 file system to partition page.
+- Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 
 Hst Imager console:
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.
@@ -32,11 +34,17 @@ Hst Imager console:
 - Add recovery scan command for full scan of partition tables and file systems in Rigid Disk Block partitions including PiStorm Rigid Disk Blocks.
 - Add rdb part resize command to expand or shrink a partition in Rigid Disk Block including its file system (DOS\0-7, PFS3 and SFS0).
 - Add rdb part min-size command to calculate the min size a partition in Rigid Disk Block can be resized to.
+- Add mbr part move and gpt part move commands to move a partition with FAT32 file system in Master Boot Record or Guid Partition Table, updating FAT32 file system with new start sector.
+- Add mbr part resize and gpt part resize commands to expand or shrink a partition in Master Boot Record or Guid Partition Table including its FAT32 file system.
+- Add mbr part min-size and gpt part min-size commands to calculate the min size a partition with FAT32 file system can be resized to.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
 - Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.
 - Fix fs copy and move commands failing, when source and destination are different Rigid Disk Block partitions in the same image file or physical drive.
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
+- Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
+- Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
+- Fix read, write, convert, compare and rdb part move commands rarely failing after copying all data with an error, that bytes processed is not equal to size, when a progress update was delayed.
 
 ## v1.0
 

@@ -231,6 +231,9 @@ namespace Hst.Imager.Core.Commands.RdbCommands
                 return new Result(result.Error);
             }
 
+            // bytes processed by copy are used, as data processed events can be sent after copy returns
+            statusBytesProcessed = streamCopier.BytesProcessed;
+
             if (copySize != 0 && statusBytesProcessed != copySize)
             {
                 return new Result(new Error(

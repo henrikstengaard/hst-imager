@@ -69,6 +69,9 @@ public static class GptCommandFactory
         partCommand.Add(CreateGptPartAdd());
         partCommand.Add(CreateGptPartDel());
         partCommand.Add(CreateGptPartFormat());
+        partCommand.Add(PartCommandFactory.CreatePartMove(Core.Commands.PartitionTableType.GuidPartitionTable));
+        partCommand.Add(PartCommandFactory.CreatePartResize(Core.Commands.PartitionTableType.GuidPartitionTable));
+        partCommand.Add(PartCommandFactory.CreatePartMinSize(Core.Commands.PartitionTableType.GuidPartitionTable));
 
         return partCommand;
     }

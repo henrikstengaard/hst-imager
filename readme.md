@@ -87,12 +87,16 @@ Hst Imager Console version comes with following additional features:
   - Format partition in Master Boot Record.
   - Import partition from file to Master Boot Record partition.
   - Clone partition from Master Boot Record to same or other Master Boot Record partition.
+  - Move partition in Master Boot Record.
+  - Resize partition in Master Boot Record including its FAT32 file system.
 - Guid Partition Table:
   - Read Guid Partition Table information.
   - Initialize Guid Partition Table.
   - Add partition to Guid Partition Table.
   - Delete partition from Guid Partition Table.
   - Format partition in Guid Partition Table.
+  - Move partition in Guid Partition Table.
+  - Resize partition in Guid Partition Table including its FAT32 file system.
 - Rigid Disk Block:
   - Read Rigid Disk Block information.
   - Initialize Rigid Disk Block.
