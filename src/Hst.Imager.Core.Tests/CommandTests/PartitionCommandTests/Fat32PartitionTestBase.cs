@@ -118,10 +118,12 @@ public abstract class Fat32PartitionTestBase
     {
         await UseFileSystem(testCommandHelper, path, tableType, partitionNumber, true, fileSystem =>
         {
-            var directory = Path.GetDirectoryName(name);
-            if (!string.IsNullOrEmpty(directory))
+            // file system paths use backslash as separator on all platforms, so directory isn't found with
+            // Path.GetDirectoryName, which only uses backslash as separator on Windows
+            var separatorIndex = name.LastIndexOf('\\');
+            if (separatorIndex > 0)
             {
-                fileSystem.CreateDirectory(directory);
+                fileSystem.CreateDirectory(name[..separatorIndex]);
             }
 
             using var stream = fileSystem.OpenFile(name, FileMode.Create, FileAccess.ReadWrite);
