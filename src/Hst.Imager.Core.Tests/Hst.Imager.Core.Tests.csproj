@@ -119,6 +119,9 @@
       <None Update="TestData\compressed-images\1gb.vhd.zip">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>
+      <None Update="TestData\mbr\1gb-mbr-ntfs-windows-formatted-with-data.zip">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      </None>
       <None Update="TestData\compressed-images\1gb.img.rar">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>

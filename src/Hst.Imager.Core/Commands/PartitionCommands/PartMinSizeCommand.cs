@@ -3,14 +3,14 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Imager.Core.Extensions;
-using Hst.Imager.Core.FileSystems.Fat32;
+using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Helpers;
 using Microsoft.Extensions.Logging;
 
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Calculate min size partition with FAT32 file system in master boot record or guid partition table can be resized
+/// Calculate min size partition with FAT32 or NTFS file system in master boot record or guid partition table can be resized
 /// to without changing it.
 /// </summary>
 public class PartMinSizeCommand : BasicPartitionCommandBase
@@ -67,15 +67,16 @@ public class PartMinSizeCommand : BasicPartitionCommandBase
         OnInformationMessage($"- Size '{size.FormatBytes()}' ({size} bytes)");
 
         var offset = partition.StartSector * table.SectorSize;
-        if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
+        var resizer = await FileSystemResizers.Find(stream, offset, token);
+        if (resizer == null)
         {
             return new Result(new Error(
-                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system"));
+                $"Partition number '{_partitionNumber}' doesn't contain a {FileSystemResizers.SupportedFileSystemsText} file system"));
         }
 
         OnInformationMessage("Checking file system");
 
-        var minSizeResult = await Fat32Resizer.GetMinSize(stream, offset, token);
+        var minSizeResult = await resizer.GetMinSize(stream, offset, token);
         if (minSizeResult.IsFaulted)
         {
             return new Result(minSizeResult.Error);

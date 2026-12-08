@@ -18,6 +18,7 @@ Hst Imager Gui:
 - Add resizing existing Rigid Disk Block partitions including their file system (DOS\0-7, PFS3 and SFS0) to partition page. Min size is calculated, when a partition is edited or shrunk, and partition dialog has buttons to use min, max and original size.
 - Add moving existing Rigid Disk Block partitions to partition page by dragging them or using cut and paste. New and existing partitions can be moved over other partitions, if there's room for them on the other side.
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with FAT32 file system to partition page.
+- Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with NTFS file system to partition page.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 
 Hst Imager console:
@@ -37,6 +38,7 @@ Hst Imager console:
 - Add mbr part move and gpt part move commands to move a partition with FAT32 file system in Master Boot Record or Guid Partition Table, updating FAT32 file system with new start sector.
 - Add mbr part resize and gpt part resize commands to expand or shrink a partition in Master Boot Record or Guid Partition Table including its FAT32 file system.
 - Add mbr part min-size and gpt part min-size commands to calculate the min size a partition with FAT32 file system can be resized to.
+- Add NTFS file system support to mbr part move, gpt part move, mbr part resize, gpt part resize, mbr part min-size and gpt part min-size commands. Shrinking relocates clusters after the new end and updates MFT records. NTFS file systems, which are dirty, hibernated or have an unclean log file, are not resized.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
 - Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.

@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Imager.Core.Extensions;
-using Hst.Imager.Core.FileSystems.Fat32;
+using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Models;
 
 namespace Hst.Imager.Core.Commands.PartitionCommands;
@@ -71,7 +71,7 @@ public abstract class BasicPartitionCommandBase : CommandBase
     }
 
     /// <summary>
-    /// Move data of partition and update hidden sectors of FAT32 file system to new start sector. Moving data
+    /// Move data of partition and update hidden sectors of file system to new start sector. Moving data
     /// overwriting its own data can't be cancelled, as data is neither complete at old nor new position.
     /// </summary>
     protected async Task<Result> MoveData(Stream stream, BasicPartitionTable table, long startSector,
@@ -84,7 +84,7 @@ public abstract class BasicPartitionCommandBase : CommandBase
             return new Result();
         }
 
-        var hasFat32 = await Fat32Resizer.HasFileSystem(stream, srcOffset, token);
+        var resizer = await FileSystemResizers.Find(stream, srcOffset, token);
 
         if (Math.Abs(destOffset - srcOffset) < size)
         {
@@ -130,11 +130,11 @@ public abstract class BasicPartitionCommandBase : CommandBase
         OnInformationMessage(
             $"Moved '{bytesProcessed.FormatBytes()}' ({bytesProcessed} bytes) in {timeElapsed.FormatElapsed()}");
 
-        // fat32 file system stores start sector of partition as hidden sectors
-        if (hasFat32)
+        // file systems like fat32 and ntfs store start sector of partition as hidden sectors
+        if (resizer != null)
         {
-            var hiddenSectorsResult = await Fat32Resizer.UpdateHiddenSectors(stream, destOffset,
-                (uint)Math.Min(uint.MaxValue, newStartSector), CancellationToken.None);
+            var hiddenSectorsResult = await resizer.UpdateHiddenSectors(stream, destOffset, newStartSector,
+                CancellationToken.None);
             if (hiddenSectorsResult.IsFaulted)
             {
                 return hiddenSectorsResult;

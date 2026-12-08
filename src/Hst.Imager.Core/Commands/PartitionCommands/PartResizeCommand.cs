@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
 using Hst.Imager.Core.Extensions;
-using Hst.Imager.Core.FileSystems.Fat32;
+using Hst.Imager.Core.FileSystems;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Resize partition in master boot record or guid partition table including FAT32 file system in it.
+/// Resize partition in master boot record or guid partition table including FAT32 or NTFS file system in it.
 /// </summary>
 public class PartResizeCommand : BasicPartitionCommandBase
 {
@@ -36,7 +36,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
     /// <param name="startSector">New start sector of partition or null to keep start sector. Changing start sector
     /// moves all data in partition.</param>
     /// <param name="dryRun">Validate resize without changing partition.</param>
-    /// <param name="checkOnly">Only check FAT32 file system in partition can be resized to new size without
+    /// <param name="checkOnly">Only check file system in partition can be resized to new size without
     /// changing partition. Sectors for new size aren't checked, as they can be used by other partitions, which are
     /// deleted, moved or shrunk first.</param>
     public PartResizeCommand(ILogger<PartResizeCommand> logger, ICommandHelper commandHelper,
@@ -87,6 +87,8 @@ public class PartResizeCommand : BasicPartitionCommandBase
         var sectorSize = table.SectorSize;
         var newStartSector = _startSector ?? partition.StartSector;
         var newEndSector = table.GetLastAvailableSector(partition, newStartSector);
+        var offset = partition.StartSector * sectorSize;
+        var resizer = await FileSystemResizers.Find(stream, offset, token);
         if (_size.Value != 0 || _size.Unit != Unit.Bytes)
         {
             // size in bytes isn't limited to size of disk, so a too large size returns an error
@@ -95,10 +97,10 @@ public class PartResizeCommand : BasicPartitionCommandBase
                 : media.Size.ResolveSize(_size);
             newEndSector = newStartSector + (requestedSize + sectorSize - 1) / sectorSize - 1;
         }
-        else if (await Fat32Resizer.HasFileSystem(stream, partition.StartSector * sectorSize, token))
+        else if (resizer != null)
         {
-            // size 0 uses all space available up to max size FAT32 file system supports
-            var maxSizeResult = await Fat32Resizer.GetMaxSize(stream, partition.StartSector * sectorSize, token);
+            // size 0 uses all space available up to max size file system supports
+            var maxSizeResult = await resizer.GetMaxSize(stream, offset, token);
             if (maxSizeResult.IsFaulted)
             {
                 return new Result(maxSizeResult.Error);
@@ -109,7 +111,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
             {
                 newEndSector = newStartSector + maxSectors - 1;
                 OnInformationMessage(
-                    $"- Size is limited to max size '{maxSizeResult.Value.FormatBytes()}' ({maxSizeResult.Value} bytes) of FAT32 file system");
+                    $"- Size is limited to max size '{maxSizeResult.Value.FormatBytes()}' ({maxSizeResult.Value} bytes) of {resizer.Name} file system");
             }
         }
 
@@ -140,21 +142,30 @@ public class PartResizeCommand : BasicPartitionCommandBase
             return new Result();
         }
 
-        var offset = partition.StartSector * sectorSize;
-        if (!await Fat32Resizer.HasFileSystem(stream, offset, token))
+        if (resizer == null)
         {
             return new Result(new Error(
-                $"Partition number '{_partitionNumber}' doesn't contain a FAT32 file system. Only partitions with FAT32 file system can be resized"));
+                $"Partition number '{_partitionNumber}' doesn't contain a {FileSystemResizers.SupportedFileSystemsText} file system. Only partitions with {FileSystemResizers.SupportedFileSystemsText} file system can be resized"));
+        }
+
+        if (newSize < oldSize && !resizer.CanShrink)
+        {
+            return new Result(new Error($"Shrinking {resizer.Name} file system isn't supported"));
+        }
+
+        if (newSize > oldSize && !resizer.CanGrow)
+        {
+            return new Result(new Error($"Expanding {resizer.Name} file system isn't supported"));
         }
 
         // dry run checks file system and plans resize, so errors are found before anything is written
         OnStageChanged("Checking file system and planning resize");
 
-        var dryRunResult = await Fat32Resizer.Resize(stream, offset, newSize, true, null, token);
+        var dryRunResult = await resizer.Resize(stream, offset, newSize, true, null, token);
         if (dryRunResult.IsFaulted)
         {
             return new Result(newSize < oldSize
-                ? await AddMinSize(dryRunResult.Error, stream, offset, sectorSize, token)
+                ? await AddMinSize(resizer, dryRunResult.Error, stream, offset, sectorSize, token)
                 : dryRunResult.Error);
         }
 
@@ -178,11 +189,11 @@ public class PartResizeCommand : BasicPartitionCommandBase
         // shrinking resizes file system before moving it, so less data is moved. expanding moves file system before
         // resizing it, as resized file system uses space at new position. partition table is updated after each
         // step, so it points to file system, if a later step fails
-        var progress = new Fat32ResizeProgressReporter(this, OnStageChanged);
+        var progress = new FileSystemResizeProgressReporter(this, OnStageChanged);
         var newSectors = newEndSector - newStartSector + 1;
         if (newSize < oldSize)
         {
-            var resizeResult = await Resize(stream, offset, newSize, progress);
+            var resizeResult = await Resize(resizer, stream, offset, newSize, progress);
             if (resizeResult.IsFaulted)
             {
                 return resizeResult;
@@ -226,7 +237,7 @@ public class PartResizeCommand : BasicPartitionCommandBase
 
             partition = movedResult.Value;
 
-            var resizeResult = await Resize(stream, newStartSector * sectorSize, newSize, progress);
+            var resizeResult = await Resize(resizer, stream, newStartSector * sectorSize, newSize, progress);
             if (resizeResult.IsFaulted)
             {
                 return resizeResult;
@@ -269,11 +280,11 @@ public class PartResizeCommand : BasicPartitionCommandBase
             : new Result<BasicPartition>(partition with { StartSector = startSector, EndSector = endSector });
     }
 
-    private async Task<Result> Resize(Stream stream, long offset, long newSize,
-        IProgress<Fat32ResizeProgress> progress)
+    private static async Task<Result> Resize(IFileSystemResizer resizer, Stream stream, long offset, long newSize,
+        IProgress<FileSystemResizeProgress> progress)
     {
         // resize can't be cancelled, as stopping between writes leaves file system damaged
-        var resizeResult = await Fat32Resizer.Resize(stream, offset, newSize, false, progress,
+        var resizeResult = await resizer.Resize(stream, offset, newSize, false, progress,
             CancellationToken.None);
         return resizeResult.IsFaulted ? new Result(resizeResult.Error) : new Result();
     }
@@ -282,12 +293,12 @@ public class PartResizeCommand : BasicPartitionCommandBase
     /// Add min size to error, when partition can't be shrunk to new size. Error isn't changed, if min size can't be
     /// calculated, e.g. when file system has errors.
     /// </summary>
-    private async Task<Error> AddMinSize(Error error, Stream stream, long offset, int sectorSize,
+    private async Task<Error> AddMinSize(IFileSystemResizer resizer, Error error, Stream stream, long offset, int sectorSize,
         CancellationToken token)
     {
         OnStageChanged("Calculating min size");
 
-        var minSizeResult = await Fat32Resizer.GetMinSize(stream, offset, token);
+        var minSizeResult = await resizer.GetMinSize(stream, offset, token);
         if (minSizeResult.IsFaulted)
         {
             return error;

@@ -12,22 +12,6 @@ using Hst.Imager.Core.Extensions;
 namespace Hst.Imager.Core.FileSystems.Fat32;
 
 /// <summary>
-/// Progress of resizing a FAT32 file system. Bytes total is 0 for stages without data processed.
-/// </summary>
-public record Fat32ResizeProgress(string Stage, long BytesProcessed, long BytesTotal);
-
-/// <summary>
-/// Result of resizing a FAT32 file system.
-/// </summary>
-public class Fat32ResizeResult
-{
-    public long OldSize { get; init; }
-    public long NewSize { get; init; }
-    public long ClustersRelocated { get; init; }
-    public IReadOnlyList<string> Messages { get; init; } = [];
-}
-
-/// <summary>
 /// Resizes FAT32 file systems in place. Shrinking relocates clusters at end of file system to free clusters before new
 /// end. Expanding a file system, which requires a larger file allocation table, renumbers all clusters to keep data at
 /// its position and only relocates clusters used by the larger file allocation tables.
@@ -159,13 +143,13 @@ public static class Fat32Resizer
     /// <param name="dryRun">Check file system and plan resize without writing anything.</param>
     /// <param name="progress">Progress.</param>
     /// <param name="token">Cancellation token.</param>
-    public static async Task<Result<Fat32ResizeResult>> Resize(Stream stream, long offset, long newSize, bool dryRun,
-        IProgress<Fat32ResizeProgress> progress, CancellationToken token)
+    public static async Task<Result<FileSystemResizeResult>> Resize(Stream stream, long offset, long newSize, bool dryRun,
+        IProgress<FileSystemResizeProgress> progress, CancellationToken token)
     {
         var stateResult = await ReadState(stream, offset, progress, token);
         if (stateResult.IsFaulted)
         {
-            return new Result<Fat32ResizeResult>(stateResult.Error);
+            return new Result<FileSystemResizeResult>(stateResult.Error);
         }
 
         var state = stateResult.Value;
@@ -175,7 +159,7 @@ public static class Fat32Resizer
         var planResult = CreatePlan(state, newTotalSectors);
         if (planResult.IsFaulted)
         {
-            return new Result<Fat32ResizeResult>(planResult.Error);
+            return new Result<FileSystemResizeResult>(planResult.Error);
         }
 
         var plan = planResult.Value;
@@ -193,7 +177,7 @@ public static class Fat32Resizer
                 $"Relocating {plan.Relocations.Count} clusters ({relocatedSize.FormatBytes()})");
         }
 
-        var result = new Fat32ResizeResult
+        var result = new FileSystemResizeResult
         {
             OldSize = old.Size,
             NewSize = plan.New.Size,
@@ -203,7 +187,7 @@ public static class Fat32Resizer
 
         if (dryRun || plan.New.TotalSectors == old.TotalSectors)
         {
-            return new Result<Fat32ResizeResult>(result);
+            return new Result<FileSystemResizeResult>(result);
         }
 
         token.ThrowIfCancellationRequested();
@@ -216,7 +200,7 @@ public static class Fat32Resizer
         await UpdateFsInfo(stream, offset, plan.New, newFat);
         await stream.FlushAsync(CancellationToken.None);
 
-        return new Result<Fat32ResizeResult>(result);
+        return new Result<FileSystemResizeResult>(result);
     }
 
     /// <summary>
@@ -311,7 +295,7 @@ public static class Fat32Resizer
     }
 
     private static async Task<Result<FileSystemState>> ReadState(Stream stream, long offset,
-        IProgress<Fat32ResizeProgress> progress, CancellationToken token)
+        IProgress<FileSystemResizeProgress> progress, CancellationToken token)
     {
         var layoutResult = await Fat32Layout.Read(stream, offset, token);
         if (layoutResult.IsFaulted)
@@ -320,7 +304,7 @@ public static class Fat32Resizer
         }
 
         var layout = layoutResult.Value;
-        progress?.Report(new Fat32ResizeProgress("Checking file system", 0, 0));
+        progress?.Report(new FileSystemResizeProgress("Checking file system", 0, 0));
 
         var fat = await ReadFat(stream, offset, layout, token);
         var fatError = ValidateFat(layout, fat);
@@ -625,7 +609,7 @@ public static class Fat32Resizer
     }
 
     private static async Task RelocateClusters(Stream stream, long offset, ResizePlan plan,
-        IProgress<Fat32ResizeProgress> progress, CancellationToken token)
+        IProgress<FileSystemResizeProgress> progress, CancellationToken token)
     {
         if (plan.Relocations.Count == 0)
         {
@@ -639,7 +623,7 @@ public static class Fat32Resizer
         var relocations = plan.Relocations.OrderBy(x => x.Key).ToList();
         var bytesTotal = relocations.Count * clusterSize;
         long bytesProcessed = 0;
-        progress?.Report(new Fat32ResizeProgress(stage, 0, bytesTotal));
+        progress?.Report(new FileSystemResizeProgress(stage, 0, bytesTotal));
 
         // clusters are relocated in runs of consecutive clusters relocated to consecutive clusters
         for (var i = 0; i < relocations.Count;)
@@ -660,7 +644,7 @@ public static class Fat32Resizer
 
             i += run;
             bytesProcessed += length;
-            progress?.Report(new Fat32ResizeProgress(stage, bytesProcessed, bytesTotal));
+            progress?.Report(new FileSystemResizeProgress(stage, bytesProcessed, bytesTotal));
         }
     }
 
@@ -669,7 +653,7 @@ public static class Fat32Resizer
     /// are updated at their new position.
     /// </summary>
     private static async Task UpdateDirectories(Stream stream, long offset, ResizePlan plan,
-        List<DirectoryReference> references, IProgress<Fat32ResizeProgress> progress)
+        List<DirectoryReference> references, IProgress<FileSystemResizeProgress> progress)
     {
         var changed = references.Where(x => plan.Map(x.Cluster) != x.Cluster)
             .GroupBy(x => x.DirectoryCluster)
@@ -679,7 +663,7 @@ public static class Fat32Resizer
             return;
         }
 
-        progress?.Report(new Fat32ResizeProgress("Updating directories", 0, 0));
+        progress?.Report(new FileSystemResizeProgress("Updating directories", 0, 0));
 
         var buffer = new byte[plan.New.ClusterSize];
         foreach (var directory in changed)
@@ -702,13 +686,13 @@ public static class Fat32Resizer
     }
 
     private static async Task WriteFats(Stream stream, long offset, Fat32Layout layout, uint[] fat,
-        IProgress<Fat32ResizeProgress> progress)
+        IProgress<FileSystemResizeProgress> progress)
     {
         const string stage = "Writing file allocation tables";
         var fatBytes = (long)layout.FatSize * layout.BytesPerSector;
         var bytesTotal = fatBytes * layout.NumberOfFats;
         var buffer = new byte[ChunkSize];
-        progress?.Report(new Fat32ResizeProgress(stage, 0, bytesTotal));
+        progress?.Report(new FileSystemResizeProgress(stage, 0, bytesTotal));
 
         for (var fatNumber = 0; fatNumber < layout.NumberOfFats; fatNumber++)
         {
@@ -725,7 +709,7 @@ public static class Fat32Resizer
                 }
 
                 await stream.WriteAsync(buffer.AsMemory(0, length), CancellationToken.None);
-                progress?.Report(new Fat32ResizeProgress(stage, fatNumber * fatBytes + position + length,
+                progress?.Report(new FileSystemResizeProgress(stage, fatNumber * fatBytes + position + length,
                     bytesTotal));
             }
         }

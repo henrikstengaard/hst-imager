@@ -222,7 +222,7 @@ public class ImagingService : IImagingService
         var expandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
 
         // master boot record and guid partition table partitions to expand are checked before anything is changed, as
-        // FAT32 file system might not support new size
+        // file system might not support new size
         var checkExpandPartitions = isRdb ? [] : expandPartitions;
 
         // file systems are checked when shrinking and expanding partitions, so only partitions, which aren't shrunk or
