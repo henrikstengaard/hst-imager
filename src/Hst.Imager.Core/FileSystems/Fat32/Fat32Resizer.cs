@@ -830,5 +830,5 @@ public static class Fat32Resizer
     private static bool IsPointer(Fat32Layout layout, uint value) => value >= 2 && value <= layout.MaxCluster;
 
     private static Error CreateFileSystemError(string message) =>
-        new($"FAT32 file system has errors: {message}. Check and repair file system with chkdsk or fsck.vfat");
+        new($"FAT32 file system has errors: {message}. Check and repair file system with recovery fs repair, chkdsk or fsck.vfat");
 }

@@ -16,6 +16,12 @@ public static class RecoveryTargetOptions
     private static readonly long[] AdfSizes = [901120, 1802240];
 
     /// <summary>
+    /// Master boot record partition types for FAT32, which are listed even if file system can't be detected, e.g.
+    /// when boot sector is damaged.
+    /// </summary>
+    private static readonly string[] Fat32BiosTypes = ["11", "12"];
+
+    /// <summary>
     /// Get partition tables, which can be scanned and repaired: disk with auto detected partition tables, partition
     /// tables present and PiStorm Rigid Disk Blocks in partitions. Rigid Disk Block is always included, so a damaged
     /// Rigid Disk Block, which isn't detected, can be scanned and repaired.
@@ -69,8 +75,9 @@ public static class RecoveryTargetOptions
     }
 
     /// <summary>
-    /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block and PiStorm Rigid Disk Blocks,
-    /// which can be scanned, repaired and salvaged, or adf image file.
+    /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block and PiStorm Rigid Disk Blocks
+    /// and partitions with FAT32 file systems in Guid Partition Table and Master Boot Record, which can be scanned,
+    /// repaired and salvaged, or adf image file.
     /// </summary>
     public static List<SelectOption> GetFileSystemOptions(MediaInfo media, IEnumerable<DiskPartitionTable> tables)
     {
@@ -86,7 +93,45 @@ public static class RecoveryTargetOptions
         return GetPartitionOptions(media.DiskInfo?.RigidDiskBlock, media.Path, separator, "Partition")
             .Concat(tables.Where(x => !x.IsDiskPath).SelectMany(x => GetPartitionOptions(x.ContainerRigidDiskBlock,
                 x.Path, separator, $"PiStorm in {x.ContainerName}, partition")))
+            .Concat(GetFat32PartitionOptions(media.DiskInfo?.GptPartitionTablePart, media.Path, separator, "gpt",
+                "Guid Partition Table"))
+            .Concat(media.DiskInfo?.GptPartitionTablePart == null
+                ? GetFat32PartitionOptions(media.DiskInfo?.MbrPartitionTablePart, media.Path, separator, "mbr",
+                    "Master Boot Record")
+                : [])
             .ToList();
+    }
+
+    /// <summary>
+    /// Get partitions with FAT32 file systems in Guid Partition Table or Master Boot Record. Path uses partition
+    /// number, e.g. "disk.img\mbr\1".
+    /// </summary>
+    private static IEnumerable<SelectOption> GetFat32PartitionOptions(PartitionTablePart? partitionTablePart,
+        string path, string separator, string name, string title) =>
+        (partitionTablePart?.Parts ?? [])
+            .Where(x => x.PartType == PartType.Partition && x.PartitionNumber.HasValue && !IsPiStormRdb(x) &&
+                        (RecoveryFileSystems.IsSupportedPartitionFileSystem(x.FileSystem) ||
+                         (name == "mbr" && string.IsNullOrEmpty(x.FileSystem) && Fat32BiosTypes.Contains(x.BiosType))))
+            .Select(x => new SelectOption
+            {
+                Title = $"{title} partition #{x.PartitionNumber}: FAT32 ({MediaOptions.FormatBytes(x.Size)})",
+                Value = string.Concat(path, separator, name, separator, x.PartitionNumber)
+            });
+
+    /// <summary>
+    /// Target path is a FAT32 partition in Guid Partition Table or Master Boot Record, which is salvaged without
+    /// UAE metadata.
+    /// </summary>
+    public static bool IsPartitionFileSystemPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return false;
+        }
+
+        var components = path.Split('\\', '/');
+        return components.Length >= 2 && int.TryParse(components[^1], out _) &&
+               components[^2].ToLowerInvariant() is "mbr" or "gpt";
     }
 
     private static IEnumerable<SelectOption> GetPartitionOptions(RigidDiskBlock? rigidDiskBlock, string path,
