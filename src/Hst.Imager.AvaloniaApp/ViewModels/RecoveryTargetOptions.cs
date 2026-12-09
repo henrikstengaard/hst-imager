@@ -16,10 +16,15 @@ public static class RecoveryTargetOptions
     private static readonly long[] AdfSizes = [901120, 1802240];
 
     /// <summary>
-    /// Master boot record partition types for FAT32, which are listed even if file system can't be detected, e.g.
-    /// when boot sector is damaged.
+    /// Master boot record partition types for FAT32 and NTFS, which are listed even if file system can't be
+    /// detected, e.g. when boot sector is damaged.
     /// </summary>
-    private static readonly string[] Fat32BiosTypes = ["11", "12"];
+    private static readonly Dictionary<string, string> BiosTypeFileSystems = new()
+    {
+        { "7", "NTFS" },
+        { "11", "FAT32" },
+        { "12", "FAT32" }
+    };
 
     /// <summary>
     /// Get partition tables, which can be scanned and repaired: disk with auto detected partition tables, partition
@@ -76,8 +81,8 @@ public static class RecoveryTargetOptions
 
     /// <summary>
     /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block and PiStorm Rigid Disk Blocks
-    /// and partitions with FAT32 file systems in Guid Partition Table and Master Boot Record, which can be scanned,
-    /// repaired and salvaged, or adf image file.
+    /// and partitions with FAT32 and NTFS file systems in Guid Partition Table and Master Boot Record, which can be
+    /// scanned, repaired and salvaged, or adf image file.
     /// </summary>
     public static List<SelectOption> GetFileSystemOptions(MediaInfo media, IEnumerable<DiskPartitionTable> tables)
     {
@@ -93,34 +98,52 @@ public static class RecoveryTargetOptions
         return GetPartitionOptions(media.DiskInfo?.RigidDiskBlock, media.Path, separator, "Partition")
             .Concat(tables.Where(x => !x.IsDiskPath).SelectMany(x => GetPartitionOptions(x.ContainerRigidDiskBlock,
                 x.Path, separator, $"PiStorm in {x.ContainerName}, partition")))
-            .Concat(GetFat32PartitionOptions(media.DiskInfo?.GptPartitionTablePart, media.Path, separator, "gpt",
-                "Guid Partition Table"))
+            .Concat(GetPartitionFileSystemOptions(media.DiskInfo?.GptPartitionTablePart, media.Path, separator,
+                "gpt", "Guid Partition Table"))
             .Concat(media.DiskInfo?.GptPartitionTablePart == null
-                ? GetFat32PartitionOptions(media.DiskInfo?.MbrPartitionTablePart, media.Path, separator, "mbr",
+                ? GetPartitionFileSystemOptions(media.DiskInfo?.MbrPartitionTablePart, media.Path, separator, "mbr",
                     "Master Boot Record")
                 : [])
             .ToList();
     }
 
     /// <summary>
-    /// Get partitions with FAT32 file systems in Guid Partition Table or Master Boot Record. Path uses partition
-    /// number, e.g. "disk.img\mbr\1".
+    /// Get partitions with FAT32 and NTFS file systems in Guid Partition Table or Master Boot Record. Master Boot
+    /// Record partitions with a FAT32 or NTFS partition type are also listed, if file system isn't detected. Path
+    /// uses partition number, e.g. "disk.img\mbr\1".
     /// </summary>
-    private static IEnumerable<SelectOption> GetFat32PartitionOptions(PartitionTablePart? partitionTablePart,
+    private static IEnumerable<SelectOption> GetPartitionFileSystemOptions(PartitionTablePart? partitionTablePart,
         string path, string separator, string name, string title) =>
         (partitionTablePart?.Parts ?? [])
-            .Where(x => x.PartType == PartType.Partition && x.PartitionNumber.HasValue && !IsPiStormRdb(x) &&
-                        (RecoveryFileSystems.IsSupportedPartitionFileSystem(x.FileSystem) ||
-                         (name == "mbr" && string.IsNullOrEmpty(x.FileSystem) && Fat32BiosTypes.Contains(x.BiosType))))
+            .Where(x => x.PartType == PartType.Partition && x.PartitionNumber.HasValue && !IsPiStormRdb(x))
+            .Select(x => (Part: x, FileSystem: GetPartitionFileSystem(x, name)))
+            .Where(x => x.FileSystem != null)
             .Select(x => new SelectOption
             {
-                Title = $"{title} partition #{x.PartitionNumber}: FAT32 ({MediaOptions.FormatBytes(x.Size)})",
-                Value = string.Concat(path, separator, name, separator, x.PartitionNumber)
+                Title = $"{title} partition #{x.Part.PartitionNumber}: {x.FileSystem} ({MediaOptions.FormatBytes(x.Part.Size)})",
+                Value = string.Concat(path, separator, name, separator, x.Part.PartitionNumber)
             });
 
     /// <summary>
-    /// Target path is a FAT32 partition in Guid Partition Table or Master Boot Record, which is salvaged without
-    /// UAE metadata.
+    /// Get supported file system of partition, e.g. "FAT32" or "NTFS". File system is taken from Master Boot Record
+    /// partition type, if file system isn't detected. Returns null, if file system isn't supported.
+    /// </summary>
+    private static string? GetPartitionFileSystem(PartInfo part, string name)
+    {
+        if (RecoveryFileSystems.IsSupportedPartitionFileSystem(part.FileSystem))
+        {
+            return part.FileSystem.ToUpperInvariant();
+        }
+
+        return name == "mbr" && string.IsNullOrEmpty(part.FileSystem) && part.BiosType != null &&
+               BiosTypeFileSystems.TryGetValue(part.BiosType, out var fileSystem)
+            ? fileSystem
+            : null;
+    }
+
+    /// <summary>
+    /// Target path is a FAT32 or NTFS partition in Guid Partition Table or Master Boot Record, which is salvaged
+    /// without UAE metadata.
     /// </summary>
     public static bool IsPartitionFileSystemPath(string? path)
     {
