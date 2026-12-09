@@ -1821,8 +1821,8 @@ public class PartitionLayout
         IsAlignedToCylinders(partitionBlock, cylinderSize);
 
     /// <summary>
-    /// Partitions with FAT32 or NTFS file system can be moved and resized including their file system. Logical master
-    /// boot record partitions can't.
+    /// Partitions with FAT32, NTFS or exFAT file system can be moved and resized including their file system. Logical
+    /// master boot record partitions can't.
     /// </summary>
     private static bool IsFileSystemResizable(PartitionTableType tableType, PartInfo part) =>
         part.FileSystem != null && FileSystemResizers.SupportedFileSystemTypes.Contains(part.FileSystem) &&

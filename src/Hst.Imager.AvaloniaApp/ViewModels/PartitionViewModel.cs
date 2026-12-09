@@ -388,7 +388,7 @@ public class PartitionViewModel : ViewModelBase
         { IsCut: true } => "Cancel moving selected partition",
         { CanMove: false, MovableStart: not null } => "Partition can't be moved, when it's formatted",
         { CanMove: false } =>
-            "Only new partitions, existing Rigid Disk Block partitions and existing partitions with FAT32 or NTFS file system can be moved",
+            "Only new partitions, existing Rigid Disk Block partitions and existing partitions with FAT32, NTFS or exFAT file system can be moved",
         _ => "Cut selected partition to move it to unallocated space, also on the other side of other partitions"
     };
 
