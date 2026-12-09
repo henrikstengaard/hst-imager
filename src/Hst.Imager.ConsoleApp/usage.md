@@ -657,7 +657,7 @@ hst.imager rdb part update 4gb.vhd 1 --max-transfer 130560
 
 ## Recovery
 
-Recovery commands scan and repair partition tables, Amiga file systems and FAT32 file systems and salvage directories and files from damaged file systems.
+Recovery commands scan and repair partition tables, Amiga file systems and FAT32 and NTFS file systems and salvage directories and files from damaged file systems.
 
 Supported partition tables and file systems:
 - Rigid Disk Block (RDB), also in PiStorm RDB partitions: scan and repair. Repair fixes checksums, block pointers and partitions using file systems found on disk or rebuilds the Rigid Disk Block from file systems found on disk.
@@ -665,6 +665,7 @@ Supported partition tables and file systems:
 - Master Boot Record (MBR): scan only.
 - Fast File System (DOS\0-DOS\7), Professional File System (PFS\3, PDS\3) and Smart File System (SFS\0): scan, repair and salvage. Fast File System in .adf files is also supported.
 - FAT32 in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Repair restores boot sector from backup boot sector, fixes file allocation tables, invalid and cross-linked cluster chains, file sizes, directory entries and free cluster count and saves lost cluster chains as files `FILEnnnn.CHK` in a `FOUND.nnn` directory in the root directory.
+- NTFS in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Scan checks boot sector and backup boot sector, MFT mirror, MFT records, clusters used by files, MFT bitmap, cluster bitmap and directory indexes. Repair is limited and only restores boot sector from backup boot sector or backup boot sector from boot sector, restores damaged system MFT records from MFT mirror or MFT mirror from MFT and fixes MFT bitmap and cluster bitmap. Damaged MFT records, cross-linked clusters and directory indexes are reported, but not repaired. When repair writes changes, the log file is reset and the volume is marked dirty, so Windows runs chkdsk to complete the repair, when the disk is mounted next time. Repair isn't possible, if Windows is hibernated or Fast Startup is enabled. Salvage reads directories from MFT records instead of directory indexes, so files are salvaged even if directory indexes are damaged. Compressed and sparse files are salvaged, while encrypted files, reparse points (e.g. symbolic links) and alternate data streams are skipped.
 
 A detailed log is written for each recovery command. The log is written next to the image file or in the home directory for physical drives, unless a path is set with `--recovery-log`.
 
@@ -710,7 +711,7 @@ hst.imager recovery pt repair 4gb.vhd\rdb --mode rebuild --yes
 
 ### Full scan
 
-Scans partition tables and file systems in all Rigid Disk Block partitions with supported file systems and FAT32 file systems in Master Boot Record and Guid Partition Table partitions without writing any changes. Full scan of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system scans are written to the same log file.
+Scans partition tables and file systems in all Rigid Disk Block partitions with supported file systems and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions without writing any changes. Full scan of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system scans are written to the same log file.
 
 Example of full scan of partition tables and file systems on a 4GB vhd image file:
 ```
@@ -724,7 +725,7 @@ hst.imager recovery scan 4gb.vhd\rdb
 
 ### Full repair
 
-Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems and FAT32 file systems in Master Boot Record and Guid Partition Table partitions. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
+Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
 
 Example of full repair of partition tables and file systems on a 4GB vhd image file:
 ```
@@ -738,7 +739,7 @@ hst.imager recovery repair 4gb.vhd\rdb --yes
 
 ### Scan file system
 
-Scans file system in a Rigid Disk Block partition, .adf file or FAT32 file system in a Master Boot Record or Guid Partition Table partition for errors without writing any changes. Rigid Disk Block partition is selected by device name or partition number, Master Boot Record and Guid Partition Table partitions by partition number.
+Scans file system in a Rigid Disk Block partition, .adf file or FAT32 or NTFS file system in a Master Boot Record or Guid Partition Table partition for errors without writing any changes. Rigid Disk Block partition is selected by device name or partition number, Master Boot Record and Guid Partition Table partitions by partition number.
 
 Example of scanning file system in partition DH0 in Rigid Disk Block on a 4GB vhd image file:
 ```
@@ -757,7 +758,7 @@ hst.imager recovery fs scan 4gb.img\mbr\1
 
 ### Repair file system
 
-Repairs file system in a Rigid Disk Block partition, .adf file or FAT32 file system in a Master Boot Record or Guid Partition Table partition.
+Repairs file system in a Rigid Disk Block partition, .adf file or FAT32 or NTFS file system in a Master Boot Record or Guid Partition Table partition. NTFS repair is limited, see supported file systems above, and chkdsk should be run in Windows afterwards.
 
 Example of repairing file system in partition number 1 in Rigid Disk Block on a 4GB vhd image file:
 ```
@@ -769,9 +770,14 @@ Example of repairing FAT32 file system in Guid Partition Table partition number 
 hst.imager recovery fs repair 4gb.img\gpt\2
 ```
 
+Example of repairing NTFS file system in Master Boot Record partition number 1 on a 4GB image file:
+```
+hst.imager recovery fs repair 4gb.img\mbr\1
+```
+
 ### Salvage file system
 
-Salvages directories and files from file system in a Rigid Disk Block partition, .adf file or FAT32 file system in a Master Boot Record or Guid Partition Table partition to a directory. The file system is never written to, so salvage can be used on damaged file systems, which can't be repaired. Amiga names, protection bits and comments are written as UAE metadata, UAEFSDB (default, supported by WinUAE, FS-UAE and Amiberry) or UAE metafiles (supported by FS-UAE) with `--uaemetadata`. Directories and files from FAT32 file systems are written as plain directories and files with their long names and `--uaemetadata` is not used. Directories and files, which can't be reached from root directory, are salvaged to a lost directory, unless `--no-orphans` is set.
+Salvages directories and files from file system in a Rigid Disk Block partition, .adf file or FAT32 or NTFS file system in a Master Boot Record or Guid Partition Table partition to a directory. The file system is never written to, so salvage can be used on damaged file systems, which can't be repaired. Amiga names, protection bits and comments are written as UAE metadata, UAEFSDB (default, supported by WinUAE, FS-UAE and Amiberry) or UAE metafiles (supported by FS-UAE) with `--uaemetadata`. Directories and files from FAT32 and NTFS file systems are written as plain directories and files with their long names and `--uaemetadata` is not used. Directories and files, which can't be reached from root directory, are salvaged to a lost directory, unless `--no-orphans` is set.
 
 Example of salvaging directories and files from partition DH0 in Rigid Disk Block on a 4GB vhd image file to directory salvaged:
 ```

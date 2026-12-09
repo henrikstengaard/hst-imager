@@ -22,6 +22,7 @@ Hst Imager Gui:
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with exFAT file system to partition page.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 - Add scanning, repairing and salvaging FAT32 file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Full scan and full repair of a disk also scans and repairs FAT32 file systems. FAT32 file systems are salvaged as plain directories and files with long names.
+- Add scanning, repairing and salvaging NTFS file systems in Master Boot Record and Guid Partition Table partitions to recovery page. NTFS repair is limited to boot sectors, MFT mirror, MFT bitmap and cluster bitmap and marks the file system dirty, so Windows runs chkdsk at next mount. Full scan and full repair of a disk also scans and repairs NTFS file systems.
 
 Hst Imager console:
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.
@@ -49,6 +50,7 @@ Hst Imager console:
 - Update Hst.Amiga to v1.0.297, Hst.Core and hst.compression to v1.0.104.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 - Add scanning, repairing and salvaging FAT32 file systems in Master Boot Record and Guid Partition Table partitions to recovery fs commands, e.g. disk.img\mbr\1. Repair restores boot sector from backup boot sector, fixes file allocation tables, invalid and cross-linked cluster chains, file sizes, directory entries and free cluster count and saves lost cluster chains as files in a FOUND.nnn directory. Full scan and full repair also scan and repair FAT32 file systems in Master Boot Record and Guid Partition Table partitions.
+- Add scanning, repairing and salvaging NTFS file systems in Master Boot Record and Guid Partition Table partitions to recovery fs commands. Scan checks boot sectors, MFT mirror, MFT records, clusters used by files, MFT bitmap, cluster bitmap and directory indexes. Repair restores boot sector or backup boot sector, MFT records from MFT mirror or MFT mirror and fixes MFT bitmap and cluster bitmap, resets log file and marks the file system dirty, so Windows runs chkdsk at next mount. Salvage reads directories from MFT records, so files are salvaged even if directory indexes are damaged, and supports compressed and sparse files. Full scan and full repair also scan and repair NTFS file systems.
 - Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
 - Fix read, write, convert, compare and rdb part move commands rarely failing after copying all data with an error, that bytes processed is not equal to size, when a progress update was delayed.
 

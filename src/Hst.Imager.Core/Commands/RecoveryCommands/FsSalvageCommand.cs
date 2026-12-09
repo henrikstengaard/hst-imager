@@ -14,9 +14,9 @@ using UaeMetadata = Hst.Imager.Core.UaeMetadatas.UaeMetadata;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Salvage directories and files from Amiga or FAT32 file system to a directory. Amiga names, protection bits and
-/// comments are stored as UAE metadata. Directories and files from FAT32 file systems are written as plain
-/// directories and files with their long names. The file system is never written to.
+/// Salvage directories and files from Amiga, FAT32 or NTFS file system to a directory. Amiga names, protection bits
+/// and comments are stored as UAE metadata. Directories and files from FAT32 and NTFS file systems are written as
+/// plain directories and files with their long names. The file system is never written to.
 /// </summary>
 public class FsSalvageCommand(
     ILogger<FsSalvageCommand> logger,
@@ -45,7 +45,7 @@ public class FsSalvageCommand(
             return new Result(new Error("Output directory to write salvaged directories and files is required"));
         }
 
-        // FAT32 file systems in master boot record and guid partition table partitions are salvaged without uae
+        // FAT32 and NTFS file systems in master boot record and guid partition table partitions are salvaged without uae
         // metadata, other file systems are Amiga file systems requiring uae metadata
         if (uaeMetadata == UaeMetadata.None && !IsPartitionTablePartitionPath())
         {

@@ -61,17 +61,44 @@ public class NtfsVolume
             return new Result<NtfsVolume>(bootSectorResult.Error);
         }
 
-        var bootSector = bootSectorResult.Value;
+        return await Open(stream, offset, bootSectorResult.Value, sectorResult.Value, false, token);
+    }
+
+    /// <summary>
+    /// Open volume using boot sector given, e.g. backup boot sector. If use mirror is true, mirrored system records
+    /// ($MFT, $MFTMirr, $LogFile, $Volume), which are damaged in MFT, are read from MFT mirror.
+    /// </summary>
+    public static async Task<Result<NtfsVolume>> Open(Stream stream, long offset, NtfsBootSector bootSector,
+        byte[] bootSectorBytes, bool useMirror, CancellationToken token)
+    {
         if (offset + bootSector.Size > stream.Length)
         {
             return new Result<NtfsVolume>(new Error(
                 $"NTFS file system size {bootSector.Size} bytes is larger than partition or disk"));
         }
 
-        var volume = new NtfsVolume(stream, offset, bootSector, sectorResult.Value);
+        var volume = new NtfsVolume(stream, offset, bootSector, bootSectorBytes)
+        {
+            UseMirror = useMirror
+        };
         var mftResult = await volume.ReadMftRuns(token);
         return mftResult.IsFaulted ? new Result<NtfsVolume>(mftResult.Error) : new Result<NtfsVolume>(volume);
     }
+
+    /// <summary>
+    /// Damaged mirrored system records are read from MFT mirror.
+    /// </summary>
+    public bool UseMirror { get; private init; }
+
+    /// <summary>
+    /// Number of records, which are at least mirrored in MFT mirror.
+    /// </summary>
+    public const int MinMirrorRecords = 4;
+
+    /// <summary>
+    /// Records, which were read from MFT mirror, as they are damaged in MFT.
+    /// </summary>
+    public ISet<long> RecordsReadFromMirror { get; } = new HashSet<long>();
 
     /// <summary>
     /// Read runs of $MFT data from MFT record 0 and its extension records listed in attribute list.
@@ -166,9 +193,78 @@ public class NtfsVolume
             return new Result<NtfsFileRecord>(new Error($"MFT record {number} is outside of MFT"));
         }
 
+        var bytes = await ReadRecordBytes(number, token);
+        var result = NtfsFileRecord.Parse(number, bytes);
+        if (result.IsSuccess || !UseMirror || number >= Math.Max(MinMirrorRecords, MftMirrorRecordCount))
+        {
+            return result;
+        }
+
+        var mirrorResult = NtfsFileRecord.Parse(number, await ReadMirrorRecordBytes(number, token));
+        if (mirrorResult.IsFaulted)
+        {
+            return result;
+        }
+
+        RecordsReadFromMirror.Add(number);
+        return mirrorResult;
+    }
+
+    /// <summary>
+    /// Read record bytes from MFT as stored on disk without update sequence array applied.
+    /// </summary>
+    public async Task<byte[]> ReadRecordBytes(long number, CancellationToken token)
+    {
         var bytes = new byte[RecordSize];
         await ReadData(MftRuns, number * RecordSize, bytes, 0, bytes.Length, token);
-        return NtfsFileRecord.Parse(number, bytes);
+        return bytes;
+    }
+
+    /// <summary>
+    /// Read record bytes from MFT mirror as stored on disk without update sequence array applied. MFT mirror is
+    /// read from mirror lcn in boot sector, until runs of $MFTMirr are read.
+    /// </summary>
+    public async Task<byte[]> ReadMirrorRecordBytes(long number, CancellationToken token)
+    {
+        var bytes = new byte[RecordSize];
+        var runs = MftMirrorRuns ?? GetMirrorRunsFromBootSector();
+        await ReadData(runs, number * RecordSize, bytes, 0, bytes.Length, token);
+        return bytes;
+    }
+
+    /// <summary>
+    /// Write record bytes as stored on disk to MFT or MFT mirror.
+    /// </summary>
+    public async Task WriteRecordBytes(long number, byte[] bytes, bool mirror)
+    {
+        await WriteData(mirror ? MftMirrorRuns ?? GetMirrorRunsFromBootSector() : MftRuns, number * RecordSize,
+            bytes, 0, bytes.Length);
+    }
+
+    private IReadOnlyList<NtfsRun> GetMirrorRunsFromBootSector() =>
+        [new NtfsRun(0, Math.Max(1, ((long)MinMirrorRecords * RecordSize + ClusterSize - 1) / ClusterSize),
+            BootSector.MftMirrorLcn)];
+
+    /// <summary>
+    /// Enumerate bytes of all MFT records as stored on disk. Records are read in chunks, so MFT isn't kept in memory.
+    /// </summary>
+    public async IAsyncEnumerable<(long Number, byte[] Bytes)> EnumerateRecordBytes(IProgress<long> progress,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        var recordsPerChunk = Math.Max(1, ChunkSize / RecordSize);
+        var buffer = new byte[recordsPerChunk * RecordSize];
+        for (long first = 0; first < MftRecordCount; first += recordsPerChunk)
+        {
+            token.ThrowIfCancellationRequested();
+            var count = (int)Math.Min(recordsPerChunk, MftRecordCount - first);
+            await ReadData(MftRuns, first * RecordSize, buffer, 0, count * RecordSize, token);
+            for (var i = 0; i < count; i++)
+            {
+                yield return (first + i, buffer.AsSpan(i * RecordSize, RecordSize).ToArray());
+            }
+
+            progress?.Report((first + count) * RecordSize);
+        }
     }
 
     /// <summary>

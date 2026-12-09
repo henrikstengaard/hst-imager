@@ -5,7 +5,7 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// File systems supported by file system scan, repair and salvage: Amiga file systems in rigid disk block
-/// partitions identified by dos type and FAT32 in master boot record and guid partition table partitions.
+/// partitions identified by dos type and FAT32 and NTFS in master boot record and guid partition table partitions.
 /// </summary>
 public static class RecoveryFileSystems
 {
@@ -22,8 +22,9 @@ public static class RecoveryFileSystems
         SupportedDosTypes.Contains(dosTypeFormatted ?? string.Empty, StringComparer.Ordinal);
 
     /// <summary>
-    /// File system in master boot record or guid partition table partition, e.g. "FAT32", is supported.
+    /// File system in master boot record or guid partition table partition, e.g. "FAT32" or "NTFS", is supported.
     /// </summary>
     public static bool IsSupportedPartitionFileSystem(string fileSystem) =>
-        string.Equals(fileSystem, "FAT32", StringComparison.OrdinalIgnoreCase);
+        string.Equals(fileSystem, "FAT32", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fileSystem, "NTFS", StringComparison.OrdinalIgnoreCase);
 }
