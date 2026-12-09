@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Amiga.RigidDiskBlocks.Recovery;
 using Hst.Core;
+using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -15,9 +16,10 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// Full scan or repair of disk scanning or repairing partition tables, then reading partitions and scanning or
-/// repairing Amiga file systems in rigid disk block partitions. A disk includes PiStorm rigid disk blocks in master
-/// boot record and guid partition table partitions. Partition table and file system results are written to the same
-/// log file and combined in one report.
+/// repairing Amiga file systems in rigid disk block partitions and FAT32 file systems in master boot record and guid
+/// partition table partitions. A disk includes PiStorm rigid disk blocks in master boot record and guid partition
+/// table partitions. Partition table and file system results are written to the same log file and combined in one
+/// report.
 /// </summary>
 public abstract class FullRecoveryCommandBase(
     ILogger logger,
@@ -120,6 +122,11 @@ public abstract class FullRecoveryCommandBase(
         {
             await RecoverFileSystems(drives, fullLogPath, separator, pathComponents, piStormRdbPartitions.Count > 0,
                 report, token);
+        }
+
+        if (!token.IsCancellationRequested)
+        {
+            await RecoverPartitionFileSystems(drives, fullLogPath, separator, pathComponents, report, token);
         }
 
         foreach (var (partitionTable, partitionNumber) in piStormRdbPartitions)
@@ -251,7 +258,7 @@ public abstract class FullRecoveryCommandBase(
     private async Task RecoverFileSystems(List<IPhysicalDrive> drives, string fullLogPath, string separator,
         string[] pathComponents, bool hasPiStormRdb, RecoveryReport report, CancellationToken token)
     {
-        // file systems are scanned or repaired in rigid disk block partitions
+        // amiga file systems are scanned or repaired in rigid disk block partitions
         var rigidDiskBlockPath = pathComponents.Length == 0
             ? string.Concat(path.TrimEnd('\\', '/'), separator, "rdb")
             : pathComponents[^1].Equals("rdb", StringComparison.OrdinalIgnoreCase)
@@ -260,8 +267,6 @@ public abstract class FullRecoveryCommandBase(
 
         if (rigidDiskBlockPath == null)
         {
-            report.AddIssue(RecoveryIssueLevel.Info,
-                $"No rigid disk block in path, file systems in partitions are not {(Repair ? "repaired" : "scanned")}");
             return;
         }
 
@@ -294,7 +299,7 @@ public abstract class FullRecoveryCommandBase(
                     ? Repair
                         ? $"{name}Rigid disk block can't be read after partition table repair, file systems in partitions can't be repaired"
                         : $"{name}Rigid disk block can't be read, file systems in partitions can't be scanned"
-                    : $"No rigid disk block found, no file systems in partitions to {Verb}");
+                    : $"No rigid disk block found, no Amiga file systems in rigid disk block partitions to {Verb}");
             return;
         }
 
@@ -317,38 +322,134 @@ public abstract class FullRecoveryCommandBase(
                 continue;
             }
 
-            OnInformationMessage($"{(Repair ? "Repairing" : "Scanning")} file system in partition '{driveName}'");
+            await RecoverFileSystem(drives, fullLogPath, string.Concat(rigidDiskBlockPath, separator, i + 1),
+                driveName, report, token);
+        }
+    }
 
-            var command = CreateFileSystemCommand(drives, string.Concat(rigidDiskBlockPath, separator, i + 1),
-                fullLogPath);
-            command.AppendLog = true;
+    /// <summary>
+    /// Scan or repair FAT32 file systems in master boot record or guid partition table partitions of disk path or
+    /// partition table path, e.g. "disk.img" or "disk.img\mbr". Guid partition table is used for disk path, if
+    /// present. Otherwise master boot record.
+    /// </summary>
+    private async Task RecoverPartitionFileSystems(List<IPhysicalDrive> drives, string fullLogPath,
+        string separator, string[] pathComponents, RecoveryReport report, CancellationToken token)
+    {
+        string[] partitionTables = pathComponents.Length switch
+        {
+            0 => ["gpt", "mbr"],
+            1 when pathComponents[0].ToLowerInvariant() is "mbr" or "gpt" => [pathComponents[0].ToLowerInvariant()],
+            _ => []
+        };
 
-            var (result, fileSystemReport) = await Run(command, token);
+        if (partitionTables.Length == 0)
+        {
+            return;
+        }
 
-            report.FileSystemsChecked++;
-
-            if (fileSystemReport != null)
+        var partitions = await ReadPartitions(drives, partitionTables);
+        foreach (var (partition, isFat32) in partitions)
+        {
+            if (token.IsCancellationRequested)
             {
-                report.DirectoriesFound = (report.DirectoriesFound ?? 0) + (fileSystemReport.DirectoriesFound ?? 0);
-                report.FilesFound = (report.FilesFound ?? 0) + (fileSystemReport.FilesFound ?? 0);
-                report.Written |= fileSystemReport.Written;
-                report.Aborted |= fileSystemReport.Aborted;
-                report.AddStat($"{driveName} file system", fileSystemReport.TargetType);
-                report.AddStat($"{driveName} result", fileSystemReport.IsValid
-                    ? fileSystemReport.Written ? "Repaired" : "Valid"
-                    : Repair ? "Errors not repaired" : "Has errors");
-                foreach (var issue in fileSystemReport.Issues)
-                {
-                    report.AddIssue(issue.Level, $"{driveName}: {issue.Message}", issue.Block, issue.Path,
-                        issue.Fixed);
-                }
+                return;
             }
 
-            if (result.IsFaulted)
+            var name = $"{partition.PartitionTable.ToUpperInvariant()} partition #{partition.Number}";
+            if (!isFat32)
             {
-                report.AddIssue(RecoveryIssueLevel.Error,
-                    $"{driveName}: File system {Verb} failed: {result.Error.Message}");
+                report.AddIssue(RecoveryIssueLevel.Info, $"{name}: File system is not supported, skipped");
+                continue;
             }
+
+            var partitionPath = pathComponents.Length == 0
+                ? string.Concat(path.TrimEnd('\\', '/'), separator, partition.PartitionTable, separator,
+                    partition.Number)
+                : string.Concat(path.TrimEnd('\\', '/'), separator, partition.Number);
+
+            await RecoverFileSystem(drives, fullLogPath, partitionPath, name, report, token);
+        }
+    }
+
+    /// <summary>
+    /// Read partitions in first partition table found and detect FAT32 file systems in them. PiStorm rigid disk
+    /// block partitions and protective master boot record partitions are not returned.
+    /// </summary>
+    private async Task<IReadOnlyList<(RecoveryPartition Partition, bool IsFat32)>> ReadPartitions(
+        List<IPhysicalDrive> drives, IEnumerable<string> partitionTables)
+    {
+        var mediaResult = commandHelper.ResolveMedia(path);
+        if (mediaResult.IsFaulted)
+        {
+            return [];
+        }
+
+        var openResult = await commandHelper.GetReadableMedia(drives, mediaResult.Value.MediaPath,
+            mediaResult.Value.Modifiers);
+        if (openResult.IsFaulted)
+        {
+            return [];
+        }
+
+        using var media = openResult.Value;
+        var stream = MediaHelper.GetStreamFromMedia(media);
+        foreach (var partitionTable in partitionTables)
+        {
+            var partitions = await RecoveryPartitions.Read(media, partitionTable);
+            if (partitions == null)
+            {
+                continue;
+            }
+
+            var result = new List<(RecoveryPartition, bool)>();
+            foreach (var partition in partitions.Where(x => !x.IsPiStormRdb && !x.IsProtective))
+            {
+                result.Add((partition, await Fat32DoctorVolume.HasFileSystem(stream, partition.Offset)));
+            }
+
+            return result;
+        }
+
+        return [];
+    }
+
+    /// <summary>
+    /// Scan or repair file system in partition at path and add result to report with drive name in front of issues
+    /// and stats.
+    /// </summary>
+    private async Task RecoverFileSystem(List<IPhysicalDrive> drives, string fullLogPath, string partitionPath,
+        string driveName, RecoveryReport report, CancellationToken token)
+    {
+        OnInformationMessage($"{(Repair ? "Repairing" : "Scanning")} file system in partition '{driveName}'");
+
+        var command = CreateFileSystemCommand(drives, partitionPath, fullLogPath);
+        command.AppendLog = true;
+
+        var (result, fileSystemReport) = await Run(command, token);
+
+        report.FileSystemsChecked++;
+
+        if (fileSystemReport != null)
+        {
+            report.DirectoriesFound = (report.DirectoriesFound ?? 0) + (fileSystemReport.DirectoriesFound ?? 0);
+            report.FilesFound = (report.FilesFound ?? 0) + (fileSystemReport.FilesFound ?? 0);
+            report.Written |= fileSystemReport.Written;
+            report.Aborted |= fileSystemReport.Aborted;
+            report.AddStat($"{driveName} file system", fileSystemReport.TargetType);
+            report.AddStat($"{driveName} result", fileSystemReport.IsValid
+                ? fileSystemReport.Written ? "Repaired" : "Valid"
+                : Repair ? "Errors not repaired" : "Has errors");
+            foreach (var issue in fileSystemReport.Issues)
+            {
+                report.AddIssue(issue.Level, $"{driveName}: {issue.Message}", issue.Block, issue.Path,
+                    issue.Fixed);
+            }
+        }
+
+        if (result.IsFaulted)
+        {
+            report.AddIssue(RecoveryIssueLevel.Error,
+                $"{driveName}: File system {Verb} failed: {result.Error.Message}");
         }
     }
 

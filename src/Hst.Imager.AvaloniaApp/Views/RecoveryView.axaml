@@ -8,7 +8,7 @@
              x:DataType="vm:RecoveryViewModel">
 
   <controls:PageLayout Title="Recovery"
-                       Description="Scan and repair partition tables and Amiga file systems and salvage files from damaged Amiga file systems.">
+                       Description="Scan and repair partition tables, Amiga file systems and FAT32 file systems and salvage files from damaged file systems.">
     <StackPanel Spacing="8">
       <views:MediaSelectionCard DataContext="{Binding Source}" />
 
@@ -82,14 +82,16 @@
           </Button>
         </Grid>
 
-        <StackPanel Orientation="Horizontal" Spacing="5">
-          <ia:Icon Value="fa-tags" Classes="field-icon" />
-          <TextBlock Classes="field-label" Text="UAE metadata" />
+        <StackPanel Spacing="8" IsVisible="{Binding IsUaeMetadataSelectable}">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <ia:Icon Value="fa-tags" Classes="field-icon" />
+            <TextBlock Classes="field-label" Text="UAE metadata" />
+          </StackPanel>
+          <ComboBox ItemsSource="{Binding UaeMetadataOptions}"
+                    SelectedItem="{Binding SelectedUaeMetadata}"
+                    DisplayMemberBinding="{Binding Title}"
+                    HorizontalAlignment="Stretch" />
         </StackPanel>
-        <ComboBox ItemsSource="{Binding UaeMetadataOptions}"
-                  SelectedItem="{Binding SelectedUaeMetadata}"
-                  DisplayMemberBinding="{Binding Title}"
-                  HorizontalAlignment="Stretch" />
 
         <CheckBox IsChecked="{Binding SalvageOrphans}">
           <TextBlock TextWrapping="Wrap"

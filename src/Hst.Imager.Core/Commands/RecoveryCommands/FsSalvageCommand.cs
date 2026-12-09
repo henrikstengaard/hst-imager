@@ -14,8 +14,9 @@ using UaeMetadata = Hst.Imager.Core.UaeMetadatas.UaeMetadata;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Salvage directories and files from Amiga file system to a directory. Amiga names, protection bits and comments
-/// are stored as UAE metadata. The file system is never written to.
+/// Salvage directories and files from Amiga or FAT32 file system to a directory. Amiga names, protection bits and
+/// comments are stored as UAE metadata. Directories and files from FAT32 file systems are written as plain
+/// directories and files with their long names. The file system is never written to.
 /// </summary>
 public class FsSalvageCommand(
     ILogger<FsSalvageCommand> logger,
@@ -44,10 +45,11 @@ public class FsSalvageCommand(
             return new Result(new Error("Output directory to write salvaged directories and files is required"));
         }
 
-        if (uaeMetadata == UaeMetadata.None)
+        // FAT32 file systems in master boot record and guid partition table partitions are salvaged without uae
+        // metadata, other file systems are Amiga file systems requiring uae metadata
+        if (uaeMetadata == UaeMetadata.None && !IsPartitionTablePartitionPath())
         {
-            return new Result(new Error(
-                "Salvage requires UAE metadata to preserve Amiga names, protection bits and comments. Use UaeFsDb or UaeMetafile"));
+            return new Result(new Error(UaeMetadataRequiredMessage));
         }
 
         if (File.Exists(outputPath))
@@ -58,9 +60,33 @@ public class FsSalvageCommand(
         return await base.Execute(token);
     }
 
+    private const string UaeMetadataRequiredMessage =
+        "Salvage requires UAE metadata to preserve Amiga names, protection bits and comments. Use UaeFsDb or UaeMetafile";
+
+    /// <summary>
+    /// Path is a master boot record or guid partition table partition, e.g. "disk.img\mbr\1".
+    /// </summary>
+    private bool IsPartitionTablePartitionPath()
+    {
+        var mediaResult = CommandHelper.ResolveMedia(Path);
+        if (mediaResult.IsFaulted)
+        {
+            return false;
+        }
+
+        var components = (mediaResult.Value.FileSystemPath ?? string.Empty)
+            .Split(mediaResult.Value.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        return components.Length > 0 && components[0].ToLowerInvariant() is "mbr" or "gpt";
+    }
+
     internal override async Task<Result> Recover(IFileSystemDoctorAdapter adapter, RecoveryReport report,
         CancellationToken token)
     {
+        if (adapter.UsesUaeMetadata && uaeMetadata == UaeMetadata.None)
+        {
+            return new Result(new Error(UaeMetadataRequiredMessage));
+        }
+
         var fullOutputPath = System.IO.Path.GetFullPath(outputPath);
 
         if (Directory.Exists(fullOutputPath) && Directory.EnumerateFileSystemEntries(fullOutputPath).Any())
@@ -70,11 +96,13 @@ public class FsSalvageCommand(
 
         OnInformationMessage($"Salvaging directories and files from '{Path}' to '{fullOutputPath}'");
 
-        var target = new LoggingSalvageTarget(
-            new DirectorySalvageTarget(fullOutputPath, uaeMetadata == UaeMetadata.UaeMetafile
+        ISalvageTarget directoryTarget = adapter.UsesUaeMetadata
+            ? new DirectorySalvageTarget(fullOutputPath, uaeMetadata == UaeMetadata.UaeMetafile
                 ? SalvageUaeMetadata.UaeMetafile
-                : SalvageUaeMetadata.UaeFsDb),
-            OnDebugMessage, bytes => ReportProgress(bytes, 0));
+                : SalvageUaeMetadata.UaeFsDb)
+            : new PlainDirectorySalvageTarget(fullOutputPath);
+        var target = new LoggingSalvageTarget(directoryTarget, adapter.UsesUaeMetadata, OnDebugMessage,
+            bytes => ReportProgress(bytes, 0));
 
         var options = new SalvageOptions
         {
@@ -113,7 +141,10 @@ public class FsSalvageCommand(
         };
 
         report.AddStat("Output directory", fullOutputPath);
-        report.AddStat("UAE metadata", uaeMetadata);
+        if (adapter.UsesUaeMetadata)
+        {
+            report.AddStat("UAE metadata", uaeMetadata);
+        }
 
         OnInformationMessage(
             $"Salvaged {result.Directories} directories and {result.Files} files ({result.Bytes} bytes), {result.PartialFiles} partial files, {result.Skipped} skipped");
@@ -122,10 +153,11 @@ public class FsSalvageCommand(
     }
 
     /// <summary>
-    /// Salvage target writing each salvaged directory and file to log and reporting bytes written.
+    /// Salvage target writing each salvaged directory and file to log and reporting bytes written. Protection bits
+    /// and comments are only logged for Amiga file systems.
     /// </summary>
-    private class LoggingSalvageTarget(ISalvageTarget target, Action<string> log, Action<long> progress)
-        : ISalvageTarget
+    private class LoggingSalvageTarget(ISalvageTarget target, bool amigaMetadata, Action<string> log,
+        Action<long> progress) : ISalvageTarget
     {
         private long _bytes;
 
@@ -146,7 +178,9 @@ public class FsSalvageCommand(
         public async Task WriteFile(IReadOnlyList<string> parentPath, SalvageEntry entry, Stream data,
             CancellationToken cancellationToken)
         {
-            log($"File '{GetPath(parentPath, entry)}', {entry.Size} bytes, protection bits '{entry.ProtectionBits}', date {entry.Date:yyyy-MM-dd HH:mm:ss}{(string.IsNullOrEmpty(entry.Comment) ? string.Empty : $", comment '{entry.Comment}'")}");
+            log(amigaMetadata
+                ? $"File '{GetPath(parentPath, entry)}', {entry.Size} bytes, protection bits '{entry.ProtectionBits}', date {entry.Date:yyyy-MM-dd HH:mm:ss}{(string.IsNullOrEmpty(entry.Comment) ? string.Empty : $", comment '{entry.Comment}'")}"
+                : $"File '{GetPath(parentPath, entry)}', {entry.Size} bytes, date {entry.Date:yyyy-MM-dd HH:mm:ss}");
             await target.WriteFile(parentPath, entry, data, cancellationToken);
             _bytes += entry.Size;
             progress(_bytes);

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
+using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.MagicBytes;
 using Microsoft.Extensions.Logging;
@@ -13,7 +14,8 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Base for checking, repairing and salvaging Amiga file systems in rigid disk block partitions and adf files.
+/// Base for checking, repairing and salvaging Amiga file systems in rigid disk block partitions and adf files and
+/// FAT32 file systems in master boot record and guid partition table partitions.
 /// </summary>
 public abstract partial class FileSystemRecoveryCommandBase(
     ILogger logger,
@@ -83,13 +85,19 @@ public abstract partial class FileSystemRecoveryCommandBase(
             }
 
             return new Result<IFileSystemDoctorAdapter>(new Error(
-                $"Path '{Path}' doesn't contain a partition, e.g. '{System.IO.Path.Combine(Path, "rdb", "dh0")}'"));
+                $"Path '{Path}' doesn't contain a partition, e.g. '{System.IO.Path.Combine(Path, "rdb", "dh0")}' or '{System.IO.Path.Combine(Path, "mbr", "1")}'"));
         }
 
-        if (!pathComponents[0].Equals("rdb", StringComparison.OrdinalIgnoreCase))
+        var partitionTable = pathComponents[0].ToLowerInvariant();
+        if (partitionTable is "mbr" or "gpt")
+        {
+            return await CreatePartitionAdapter(context, partitionTable, callbacks);
+        }
+
+        if (partitionTable != "rdb")
         {
             return new Result<IFileSystemDoctorAdapter>(new Error(
-                $"File system recovery is only supported for Amiga file systems in rigid disk block partitions and adf files, path '{Path}' is not supported"));
+                $"File system recovery is only supported for Amiga file systems in rigid disk block partitions and adf files and FAT32 file systems in master boot record and guid partition table partitions, path '{Path}' is not supported"));
         }
 
         if (pathComponents.Length != 2)
@@ -128,6 +136,49 @@ public abstract partial class FileSystemRecoveryCommandBase(
             ? new Result<IFileSystemDoctorAdapter>(new Error(
                 $"File system with dos type '{partitionBlock.DosTypeFormatted}' is not supported. Supported file systems are FFS (DOS\\0-DOS\\7), PFS3 (PFS\\3, PDS\\3) and SFS (SFS\\0)"))
             : new Result<IFileSystemDoctorAdapter>(adapter);
+    }
+
+    /// <summary>
+    /// Create adapter for FAT32 file system in master boot record or guid partition table partition.
+    /// </summary>
+    private async Task<Result<IFileSystemDoctorAdapter>> CreatePartitionAdapter(RecoveryContext context,
+        string partitionTable, FileSystemDoctorCallbacks callbacks)
+    {
+        var pathComponents = context.PathComponents;
+        var tableName = partitionTable == "gpt" ? "Guid partition table" : "Master boot record";
+        if (pathComponents.Length != 2 || !NumberRegex().IsMatch(pathComponents[1]) ||
+            !int.TryParse(pathComponents[1], out var partitionNumber))
+        {
+            return new Result<IFileSystemDoctorAdapter>(new Error(
+                $"Path '{Path}' must contain a partition number, e.g. '{partitionTable}{System.IO.Path.DirectorySeparatorChar}1'"));
+        }
+
+        OnDebugMessage($"Reading {tableName.ToLowerInvariant()}");
+
+        var partitions = await RecoveryPartitions.Read(context.Media, partitionTable);
+        if (partitions == null)
+        {
+            return new Result<IFileSystemDoctorAdapter>(new Error(
+                $"{tableName} not found or damaged in '{Path}'. Scan and repair the partition table first with recovery partition table repair"));
+        }
+
+        var partition = partitions.FirstOrDefault(x => x.Number == partitionNumber);
+        if (partition == null)
+        {
+            return new Result<IFileSystemDoctorAdapter>(new Error($"Partition '{partitionNumber}' not found"));
+        }
+
+        OnInformationMessage(
+            $"{tableName} partition #{partition.Number} at offset {partition.Offset}, size {partition.Size} bytes");
+
+        if (!await Fat32DoctorVolume.HasFileSystem(context.Stream, partition.Offset))
+        {
+            return new Result<IFileSystemDoctorAdapter>(new Error(
+                $"File system in partition '{Path}' is not supported. Supported file systems in master boot record and guid partition table partitions are FAT32"));
+        }
+
+        return new Result<IFileSystemDoctorAdapter>(
+            FileSystemDoctorAdapterFactory.CreateFat32(context.Stream, partition.Offset, callbacks));
     }
 
     [GeneratedRegex("^\\d+$")]

@@ -107,6 +107,22 @@ public class GivenRecoveryCommandParser
         Assert.Equal("repair.log", GetOption<string>(parseResult, "--recovery-log"));
     }
 
+    [Theory]
+    [InlineData("scan", "disk.img\\mbr\\1")]
+    [InlineData("repair", "disk.img\\gpt\\2")]
+    public void When_ParsingFsCommandWithMbrOrGptPartitionPath_Then_PathIsParsed(string command, string path)
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse recovery fs command with master boot record or guid partition table partition path
+        var parseResult = rootCommand.Parse(["recovery", "fs", command, path]);
+
+        // assert - no errors and path is parsed
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal(path, GetArgument(parseResult, "Path"));
+    }
+
     [Fact]
     public void When_ParsingFsSalvageWithDefaults_Then_UaeFsDbIsUsed()
     {

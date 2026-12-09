@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Repair Amiga file system. Repair writes to disk and can potentially corrupt the file system further, so it
+/// Repair Amiga or FAT32 file system. Repair writes to disk and can potentially corrupt the file system further, so it
 /// should only be done on a backup.
 /// </summary>
 public class FsRepairCommand(

@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Scan Amiga file system for errors without writing any changes.
+/// Scan Amiga or FAT32 file system for errors without writing any changes.
 /// </summary>
 public class FsScanCommand(
     ILogger<FsScanCommand> logger,

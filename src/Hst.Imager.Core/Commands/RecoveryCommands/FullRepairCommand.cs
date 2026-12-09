@@ -7,7 +7,7 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// Full repair of disk repairing partition tables, then reading partitions again and repairing Amiga file systems
-/// in rigid disk block partitions. Full repair of a disk includes PiStorm rigid disk blocks in master boot record and
+/// in rigid disk block partitions and FAT32 file systems in master boot record and guid partition table partitions. Full repair of a disk includes PiStorm rigid disk blocks in master boot record and
 /// guid partition table partitions. Partition table and file system repairs are written to the same log file and
 /// combined in one report. Repair writes to disk and should only be done on a backup.
 /// </summary>

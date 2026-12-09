@@ -167,17 +167,17 @@ public class GivenFsRecoveryCommand : RecoveryTestBase
     [Fact]
     public async Task When_ScanningUnsupportedPath_Then_ErrorIsReturned()
     {
-        // arrange - create mbr disk with fat formatted partition
+        // arrange - create mbr disk with fat16 formatted partition, as disk is too small for fat32
         var mediaPath = $"mbr_{Guid.NewGuid()}.img";
         var testCommandHelper = new TestCommandHelper();
         await CreateMbrFatFormattedDisk(testCommandHelper, mediaPath);
 
-        // act - scan fat file system
+        // act - scan fat16 file system
         var (result, _) = await ScanFileSystem(testCommandHelper, Path.Combine(mediaPath, "mbr", "1"));
 
         // assert - error is returned
         Assert.True(result.IsFaulted);
-        Assert.Contains("only supported for Amiga file systems", result.Error.Message);
+        Assert.Contains("is not supported", result.Error.Message);
     }
 
     [Theory]

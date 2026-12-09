@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Amiga.FileSystems.Salvage;
 using Hst.Amiga.RigidDiskBlocks;
+using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using FfsDoctor = Hst.Amiga.FileSystems.FastFileSystem.Doctor;
 using Pfs3Doctor = Hst.Amiga.FileSystems.Pfs3.Doctor;
 using SfsDoctor = Hst.Amiga.FileSystems.SmartFileSystem.Doctor;
@@ -23,14 +24,20 @@ internal class FileSystemDoctorCallbacks
 }
 
 /// <summary>
-/// Adapter for checking, repairing and salvaging an Amiga file system using doctors from Hst.Amiga.
+/// Adapter for checking, repairing and salvaging a file system using Amiga file system doctors from Hst.Amiga or
+/// FAT32 doctor.
 /// </summary>
 internal interface IFileSystemDoctorAdapter
 {
     /// <summary>
-    /// Short name of file system, e.g. "FFS", "PFS3" or "SFS".
+    /// Short name of file system, e.g. "FFS", "PFS3", "SFS" or "FAT32".
     /// </summary>
     string Name { get; }
+
+    /// <summary>
+    /// File system has Amiga names, protection bits and comments, which are salvaged with UAE metadata.
+    /// </summary>
+    bool UsesUaeMetadata { get; }
 
     /// <summary>
     /// Check file system and repair errors, if repair is true.
@@ -64,12 +71,21 @@ internal static class FileSystemDoctorAdapterFactory
     /// </summary>
     public static IFileSystemDoctorAdapter CreateAdf(Stream stream, FileSystemDoctorCallbacks callbacks) =>
         new FastFileSystemDoctorAdapter(stream, null, callbacks);
+
+    /// <summary>
+    /// Create adapter for FAT32 file system at offset in stream.
+    /// </summary>
+    public static IFileSystemDoctorAdapter CreateFat32(Stream stream, long offset,
+        FileSystemDoctorCallbacks callbacks) =>
+        new Fat32DoctorAdapter(stream, offset, callbacks);
 }
 
 internal class FastFileSystemDoctorAdapter(Stream stream, PartitionBlock partitionBlock,
     FileSystemDoctorCallbacks callbacks) : IFileSystemDoctorAdapter
 {
     public string Name => partitionBlock == null ? "FFS (ADF)" : $"FFS ({partitionBlock.DosTypeFormatted})";
+
+    public bool UsesUaeMetadata => true;
 
     private FfsDoctor.DoctorVolume OpenVolume()
     {
@@ -118,6 +134,8 @@ internal class SmartFileSystemDoctorAdapter(Stream stream, PartitionBlock partit
     FileSystemDoctorCallbacks callbacks) : IFileSystemDoctorAdapter
 {
     public string Name => "SFS";
+
+    public bool UsesUaeMetadata => true;
 
     private SfsDoctor.DoctorVolume OpenVolume()
     {
@@ -168,6 +186,8 @@ internal class Pfs3DoctorAdapter(Stream stream, PartitionBlock partitionBlock,
     private const int MaxRepairPasses = 3;
 
     public string Name => $"PFS3 ({partitionBlock.DosTypeFormatted})";
+
+    public bool UsesUaeMetadata => true;
 
     private Pfs3Doctor.Volume OpenVolume(bool reportProgress)
     {
@@ -330,8 +350,58 @@ internal class Pfs3DoctorAdapter(Stream stream, PartitionBlock partitionBlock,
         Pfs3Doctor.Pfs3Doctor.Salvage(OpenVolume(false), target, options, token);
 }
 
+internal class Fat32DoctorAdapter(Stream stream, long offset, FileSystemDoctorCallbacks callbacks)
+    : IFileSystemDoctorAdapter
+{
+    public string Name => "FAT32";
+
+    public bool UsesUaeMetadata => false;
+
+    public async Task Check(RecoveryReport report, bool repair, CancellationToken token)
+    {
+        callbacks.Progress(0, 0);
+
+        var doctor = await Fat32Doctor.Run(stream, offset, repair ? Fat32DoctorMode.Repair : Fat32DoctorMode.Check,
+            callbacks.Log, callbacks.Progress, token);
+
+        if (doctor.Failed)
+        {
+            foreach (var issue in doctor.Issues)
+            {
+                callbacks.AddIssue(RecoveryIssueLevel.Error, issue.Message, null, issue.Path, false);
+            }
+
+            return;
+        }
+
+        await DoctorIssues.Add(callbacks, repair, ToDoctorIssues(doctor.Issues), async () =>
+            ToDoctorIssues((await Fat32Doctor.Run(stream, offset, Fat32DoctorMode.Check, callbacks.Log, null,
+                token)).Issues));
+
+        var stats = doctor.Stats;
+        report.DirectoriesFound = stats.Directories;
+        report.FilesFound = stats.Files;
+        report.AddStat("Directories", stats.Directories);
+        report.AddStat("Files", stats.Files);
+        report.AddStat("Cluster size", stats.ClusterSize);
+        report.AddStat("Clusters", stats.Clusters);
+        report.AddStat("Used clusters", stats.UsedClusters);
+        report.AddStat("Free clusters", stats.FreeClusters);
+        report.AddStat("Bad clusters", stats.BadClusters);
+        report.AddStat("Lost cluster chains", stats.LostChains);
+
+        report.Written |= doctor.Written;
+    }
+
+    public Task<SalvageResult> Salvage(ISalvageTarget target, SalvageOptions options, CancellationToken token) =>
+        Fat32Salvager.Salvage(stream, offset, target, options, token);
+
+    private static IList<DoctorIssue> ToDoctorIssues(IEnumerable<Fat32Issue> issues) =>
+        issues.Select(x => new DoctorIssue(x.Type, x.Cluster, x.Path, x.Message, x.Warning, x.Fixed)).ToList();
+}
+
 /// <summary>
-/// Issue found by fast file system or smart file system doctor.
+/// Issue found by fast file system, smart file system or FAT32 doctor.
 /// </summary>
 internal record DoctorIssue(string Type, uint Block, string Path, string Message, bool Warning, bool Fixed);
 

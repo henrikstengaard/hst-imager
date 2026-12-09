@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
-/// Full scan of disk scanning partition tables and Amiga file systems in rigid disk block partitions without writing
-/// any changes. Full scan of a disk includes PiStorm rigid disk blocks in master boot record and guid partition table
+/// Full scan of disk scanning partition tables, Amiga file systems in rigid disk block partitions and FAT32 file
+/// systems in master boot record and guid partition table partitions without writing any changes. Full scan of a disk includes PiStorm rigid disk blocks in master boot record and guid partition table
 /// partitions. Partition table and file system scans are written to the same log file and combined in one report.
 /// </summary>
 public class FullScanCommand(
