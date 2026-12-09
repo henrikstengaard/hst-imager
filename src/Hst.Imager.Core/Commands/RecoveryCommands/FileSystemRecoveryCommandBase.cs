@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core;
+using Hst.Imager.Core.FileSystems.ExFat.Doctor;
 using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using Hst.Imager.Core.FileSystems.Ntfs.Doctor;
 using Hst.Imager.Core.Helpers;
@@ -16,7 +17,7 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// Base for checking, repairing and salvaging Amiga file systems in rigid disk block partitions and adf files and
-/// FAT32 and NTFS file systems in master boot record and guid partition table partitions.
+/// FAT32, NTFS and exFAT file systems in master boot record and guid partition table partitions.
 /// </summary>
 public abstract partial class FileSystemRecoveryCommandBase(
     ILogger logger,
@@ -98,7 +99,7 @@ public abstract partial class FileSystemRecoveryCommandBase(
         if (partitionTable != "rdb")
         {
             return new Result<IFileSystemDoctorAdapter>(new Error(
-                $"File system recovery is only supported for Amiga file systems in rigid disk block partitions and adf files and FAT32 and NTFS file systems in master boot record and guid partition table partitions, path '{Path}' is not supported"));
+                $"File system recovery is only supported for Amiga file systems in rigid disk block partitions and adf files and FAT32, NTFS and exFAT file systems in master boot record and guid partition table partitions, path '{Path}' is not supported"));
         }
 
         if (pathComponents.Length != 2)
@@ -140,7 +141,7 @@ public abstract partial class FileSystemRecoveryCommandBase(
     }
 
     /// <summary>
-    /// Create adapter for FAT32 or NTFS file system in master boot record or guid partition table partition.
+    /// Create adapter for FAT32, NTFS or exFAT file system in master boot record or guid partition table partition.
     /// </summary>
     private async Task<Result<IFileSystemDoctorAdapter>> CreatePartitionAdapter(RecoveryContext context,
         string partitionTable, FileSystemDoctorCallbacks callbacks)
@@ -185,8 +186,14 @@ public abstract partial class FileSystemRecoveryCommandBase(
                     callbacks));
         }
 
+        if (await ExFatDoctorVolume.HasFileSystem(context.Stream, partition.Offset))
+        {
+            return new Result<IFileSystemDoctorAdapter>(
+                FileSystemDoctorAdapterFactory.CreateExFat(context.Stream, partition.Offset, callbacks));
+        }
+
         return new Result<IFileSystemDoctorAdapter>(new Error(
-            $"File system in partition '{Path}' is not supported. Supported file systems in master boot record and guid partition table partitions are FAT32 and NTFS"));
+            $"File system in partition '{Path}' is not supported. Supported file systems in master boot record and guid partition table partitions are FAT32, NTFS and exFAT"));
     }
 
     [GeneratedRegex("^\\d+$")]

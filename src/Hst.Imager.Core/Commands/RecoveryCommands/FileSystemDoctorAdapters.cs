@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Amiga.FileSystems.Salvage;
 using Hst.Amiga.RigidDiskBlocks;
+using Hst.Imager.Core.FileSystems.ExFat.Doctor;
 using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using Hst.Imager.Core.FileSystems.Ntfs.Doctor;
 using FfsDoctor = Hst.Amiga.FileSystems.FastFileSystem.Doctor;
@@ -26,12 +27,12 @@ internal class FileSystemDoctorCallbacks
 
 /// <summary>
 /// Adapter for checking, repairing and salvaging a file system using Amiga file system doctors from Hst.Amiga, FAT32
-/// doctor or NTFS doctor.
+/// doctor, NTFS doctor or exFAT doctor.
 /// </summary>
 internal interface IFileSystemDoctorAdapter
 {
     /// <summary>
-    /// Short name of file system, e.g. "FFS", "PFS3", "SFS", "FAT32" or "NTFS".
+    /// Short name of file system, e.g. "FFS", "PFS3", "SFS", "FAT32", "NTFS" or "exFAT".
     /// </summary>
     string Name { get; }
 
@@ -87,6 +88,13 @@ internal static class FileSystemDoctorAdapterFactory
     public static IFileSystemDoctorAdapter CreateNtfs(Stream stream, long offset, long size,
         FileSystemDoctorCallbacks callbacks) =>
         new NtfsDoctorAdapter(stream, offset, size, callbacks);
+
+    /// <summary>
+    /// Create adapter for exFAT file system at offset in stream.
+    /// </summary>
+    public static IFileSystemDoctorAdapter CreateExFat(Stream stream, long offset,
+        FileSystemDoctorCallbacks callbacks) =>
+        new ExFatDoctorAdapter(stream, offset, callbacks);
 }
 
 internal class FastFileSystemDoctorAdapter(Stream stream, PartitionBlock partitionBlock,
@@ -468,8 +476,66 @@ internal class NtfsDoctorAdapter(Stream stream, long offset, long size, FileSyst
             .Select(x => new DoctorIssue(x.Type, x.Block, x.Path, x.Message, x.Warning, x.Fixed)).ToList();
 }
 
+internal class ExFatDoctorAdapter(Stream stream, long offset, FileSystemDoctorCallbacks callbacks)
+    : IFileSystemDoctorAdapter
+{
+    public string Name => "exFAT";
+
+    public bool UsesUaeMetadata => false;
+
+    public async Task Check(RecoveryReport report, bool repair, CancellationToken token)
+    {
+        callbacks.Progress(0, 0);
+
+        var doctor = await ExFatDoctor.Run(stream, offset, repair ? ExFatDoctorMode.Repair : ExFatDoctorMode.Check,
+            callbacks.Log, callbacks.Progress, token);
+
+        if (doctor.Failed)
+        {
+            foreach (var issue in doctor.Issues.Where(x => !x.Info))
+            {
+                callbacks.AddIssue(RecoveryIssueLevel.Error, issue.Message, null, issue.Path, false);
+            }
+
+            return;
+        }
+
+        // information issues like volume marked dirty don't affect result and are added as is
+        foreach (var issue in doctor.Issues.Where(x => x.Info))
+        {
+            callbacks.AddIssue(RecoveryIssueLevel.Info, $"{issue.Type}: {issue.Message}", issue.Cluster, issue.Path,
+                false);
+        }
+
+        await DoctorIssues.Add(callbacks, repair, ToDoctorIssues(doctor.Issues), async () =>
+            ToDoctorIssues((await ExFatDoctor.Run(stream, offset, ExFatDoctorMode.Check, callbacks.Log, null,
+                token)).Issues));
+
+        var stats = doctor.Stats;
+        report.DirectoriesFound = stats.Directories;
+        report.FilesFound = stats.Files;
+        report.AddStat("Directories", stats.Directories);
+        report.AddStat("Files", stats.Files);
+        report.AddStat("Cluster size", stats.ClusterSize);
+        report.AddStat("Clusters", stats.Clusters);
+        report.AddStat("Used clusters", stats.UsedClusters);
+        report.AddStat("Free clusters", stats.FreeClusters);
+        report.AddStat("Bad clusters", stats.BadClusters);
+        report.AddStat("Lost clusters", stats.LostClusters);
+
+        report.Written |= doctor.Written;
+    }
+
+    public Task<SalvageResult> Salvage(ISalvageTarget target, SalvageOptions options, CancellationToken token) =>
+        ExFatSalvager.Salvage(stream, offset, target, options, token);
+
+    private static IList<DoctorIssue> ToDoctorIssues(IEnumerable<ExFatIssue> issues) =>
+        issues.Where(x => !x.Info)
+            .Select(x => new DoctorIssue(x.Type, x.Cluster, x.Path, x.Message, x.Warning, x.Fixed)).ToList();
+}
+
 /// <summary>
-/// Issue found by fast file system, smart file system, FAT32 or NTFS doctor.
+/// Issue found by fast file system, smart file system, FAT32, NTFS or exFAT doctor.
 /// </summary>
 internal record DoctorIssue(string Type, uint Block, string Path, string Message, bool Warning, bool Fixed);
 

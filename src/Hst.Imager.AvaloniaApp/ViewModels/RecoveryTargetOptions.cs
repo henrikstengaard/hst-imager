@@ -16,12 +16,12 @@ public static class RecoveryTargetOptions
     private static readonly long[] AdfSizes = [901120, 1802240];
 
     /// <summary>
-    /// Master boot record partition types for FAT32 and NTFS, which are listed even if file system can't be
+    /// Master boot record partition types for FAT32, NTFS and exFAT, which are listed even if file system can't be
     /// detected, e.g. when boot sector is damaged.
     /// </summary>
     private static readonly Dictionary<string, string> BiosTypeFileSystems = new()
     {
-        { "7", "NTFS" },
+        { "7", "NTFS or exFAT" },
         { "11", "FAT32" },
         { "12", "FAT32" }
     };
@@ -81,8 +81,8 @@ public static class RecoveryTargetOptions
 
     /// <summary>
     /// Get partitions with Amiga file systems FFS, PFS3 and SFS in Rigid Disk Block and PiStorm Rigid Disk Blocks
-    /// and partitions with FAT32 and NTFS file systems in Guid Partition Table and Master Boot Record, which can be
-    /// scanned, repaired and salvaged, or adf image file.
+    /// and partitions with FAT32, NTFS and exFAT file systems in Guid Partition Table and Master Boot Record, which can
+    /// be scanned, repaired and salvaged, or adf image file.
     /// </summary>
     public static List<SelectOption> GetFileSystemOptions(MediaInfo media, IEnumerable<DiskPartitionTable> tables)
     {
@@ -108,9 +108,9 @@ public static class RecoveryTargetOptions
     }
 
     /// <summary>
-    /// Get partitions with FAT32 and NTFS file systems in Guid Partition Table or Master Boot Record. Master Boot
-    /// Record partitions with a FAT32 or NTFS partition type are also listed, if file system isn't detected. Path
-    /// uses partition number, e.g. "disk.img\mbr\1".
+    /// Get partitions with FAT32, NTFS and exFAT file systems in Guid Partition Table or Master Boot Record. Master
+    /// Boot Record partitions with a FAT32, NTFS or exFAT partition type are also listed, if file system isn't
+    /// detected. Path uses partition number, e.g. "disk.img\mbr\1".
     /// </summary>
     private static IEnumerable<SelectOption> GetPartitionFileSystemOptions(PartitionTablePart? partitionTablePart,
         string path, string separator, string name, string title) =>
@@ -125,14 +125,16 @@ public static class RecoveryTargetOptions
             });
 
     /// <summary>
-    /// Get supported file system of partition, e.g. "FAT32" or "NTFS". File system is taken from Master Boot Record
-    /// partition type, if file system isn't detected. Returns null, if file system isn't supported.
+    /// Get supported file system of partition, e.g. "FAT32", "NTFS" or "exFAT". File system is taken from Master Boot
+    /// Record partition type, if file system isn't detected. Returns null, if file system isn't supported.
     /// </summary>
     private static string? GetPartitionFileSystem(PartInfo part, string name)
     {
         if (RecoveryFileSystems.IsSupportedPartitionFileSystem(part.FileSystem))
         {
-            return part.FileSystem.ToUpperInvariant();
+            return part.FileSystem.Equals("exFAT", StringComparison.OrdinalIgnoreCase)
+                ? "exFAT"
+                : part.FileSystem.ToUpperInvariant();
         }
 
         return name == "mbr" && string.IsNullOrEmpty(part.FileSystem) && part.BiosType != null &&
@@ -142,8 +144,8 @@ public static class RecoveryTargetOptions
     }
 
     /// <summary>
-    /// Target path is a FAT32 or NTFS partition in Guid Partition Table or Master Boot Record, which is salvaged
-    /// without UAE metadata.
+    /// Target path is a FAT32, NTFS or exFAT partition in Guid Partition Table or Master Boot Record, which is
+    /// salvaged without UAE metadata.
     /// </summary>
     public static bool IsPartitionFileSystemPath(string? path)
     {

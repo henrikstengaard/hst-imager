@@ -24,15 +24,15 @@ public static class ExFatResizer
     private const uint EndOfChain = 0xFFFFFFFF;
     private const uint BadCluster = 0xFFFFFFF7;
     private const int ChunkSize = 1024 * 1024;
-    private const int DirectoryEntrySize = 32;
-    private const byte AllocationBitmapEntryType = 0x81;
-    private const byte UpCaseTableEntryType = 0x82;
-    private const byte VolumeLabelEntryType = 0x83;
-    private const byte FileEntryType = 0x85;
-    private const byte StreamExtensionEntryType = 0xC0;
-    private const byte FlagAllocationPossible = 0x1;
-    private const byte FlagNoFatChain = 0x2;
-    private const ushort DirectoryAttribute = 0x10;
+    private const int DirectoryEntrySize = ExFatDirectoryEntries.EntrySize;
+    private const byte AllocationBitmapEntryType = ExFatDirectoryEntries.AllocationBitmapEntryType;
+    private const byte UpCaseTableEntryType = ExFatDirectoryEntries.UpCaseTableEntryType;
+    private const byte VolumeLabelEntryType = ExFatDirectoryEntries.VolumeLabelEntryType;
+    private const byte FileEntryType = ExFatDirectoryEntries.FileEntryType;
+    private const byte StreamExtensionEntryType = ExFatDirectoryEntries.StreamExtensionEntryType;
+    private const byte FlagAllocationPossible = ExFatDirectoryEntries.FlagAllocationPossible;
+    private const byte FlagNoFatChain = ExFatDirectoryEntries.FlagNoFatChain;
+    private const ushort DirectoryAttribute = ExFatDirectoryEntries.AttributeDirectory;
 
     private enum AllocationKind
     {
@@ -739,26 +739,13 @@ public static class ExFatResizer
     }
 
     private static uint ReadFirstCluster(byte[] data, int entryOffset) =>
-        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entryOffset + 20));
+        ExFatDirectoryEntries.ReadFirstCluster(data.AsSpan(entryOffset));
 
     private static ulong ReadDataLength(byte[] data, int entryOffset) =>
-        BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(entryOffset + 24));
+        ExFatDirectoryEntries.ReadDataLength(data.AsSpan(entryOffset));
 
-    private static ushort CalculateSetChecksum(ReadOnlySpan<byte> entries)
-    {
-        ushort checksum = 0;
-        for (var i = 0; i < entries.Length; i++)
-        {
-            if (i is 2 or 3)
-            {
-                continue;
-            }
-
-            checksum = (ushort)(((checksum & 1) != 0 ? 0x8000 : 0) + (checksum >> 1) + entries[i]);
-        }
-
-        return checksum;
-    }
+    private static ushort CalculateSetChecksum(ReadOnlySpan<byte> entries) =>
+        ExFatDirectoryEntries.CalculateSetChecksum(entries);
 
     private static Result<List<(Allocation, uint, ulong)>> CreateEntriesError(string message) =>
         new(CreateFileSystemError(message));

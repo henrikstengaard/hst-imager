@@ -240,19 +240,19 @@ public class RecoveryViewModel : ViewModelBase
     public string Description => Operation switch
     {
         RecoveryOperation.FullScan =>
-            "Scan partition tables, Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions for errors without writing any changes.",
+            "Scan partition tables, Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions for errors without writing any changes.",
         RecoveryOperation.FullRepair =>
-            "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions.",
+            "Repair partition tables, read partitions again and repair Amiga file systems (FFS, PFS3 and SFS) in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions.",
         RecoveryOperation.PartitionTableScan =>
             "Scan Rigid Disk Block, Master Boot Record or Guid Partition Table for errors without writing any changes.",
         RecoveryOperation.PartitionTableRepair =>
             "Repair Rigid Disk Block using file systems found on disk or restore Guid Partition Table from backup.",
         RecoveryOperation.FileSystemScan =>
-            "Scan Amiga file system (FFS, PFS3 or SFS), FAT32 or NTFS file system for errors without writing any changes.",
+            "Scan Amiga file system (FFS, PFS3 or SFS), FAT32, NTFS or exFAT file system for errors without writing any changes.",
         RecoveryOperation.FileSystemRepair =>
-            "Repair errors in Amiga file system (FFS, PFS3 or SFS), FAT32 or NTFS file system. NTFS repair is limited to boot sectors, MFT mirror and bitmaps and marks the file system for chkdsk at next mount in Windows.",
+            "Repair errors in Amiga file system (FFS, PFS3 or SFS), FAT32, NTFS or exFAT file system. NTFS repair is limited to boot sectors, MFT mirror and bitmaps and marks the file system for chkdsk at next mount in Windows.",
         _ =>
-            "Salvage directories and files from Amiga file system (FFS, PFS3 or SFS), FAT32 or NTFS file system to a directory. The file system is never written to."
+            "Salvage directories and files from Amiga file system (FFS, PFS3 or SFS), FAT32, NTFS or exFAT file system to a directory. The file system is never written to."
     };
 
     public bool IsDiskTarget => _selectedTargetType.Value == RecoveryTargetType.Disk;
@@ -285,8 +285,8 @@ public class RecoveryViewModel : ViewModelBase
     public bool IsSalvage => Operation == RecoveryOperation.FileSystemSalvage;
 
     /// <summary>
-    /// UAE metadata can be selected for salvage of Amiga file systems. FAT32 and NTFS file systems are salvaged as
-    /// plain directories and files.
+    /// UAE metadata can be selected for salvage of Amiga file systems. FAT32, NTFS and exFAT file systems are
+    /// salvaged as plain directories and files.
     /// </summary>
     public bool IsUaeMetadataSelectable =>
         IsSalvage && !RecoveryTargetOptions.IsPartitionFileSystemPath(_selectedTarget?.Value);
@@ -298,13 +298,13 @@ public class RecoveryViewModel : ViewModelBase
     public string TargetHint => Operation switch
     {
         RecoveryOperation.FullScan =>
-            "Partition tables are scanned first, then file systems in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions are scanned.",
+            "Partition tables are scanned first, then file systems in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions are scanned.",
         RecoveryOperation.FullRepair =>
-            "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32 and NTFS file systems in Master Boot Record and Guid Partition Table partitions are repaired.",
+            "Partition tables are repaired first, then partitions are read again and file systems in all Rigid Disk Block partitions including PiStorm Rigid Disk Blocks and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions are repaired.",
         RecoveryOperation.PartitionTableScan or RecoveryOperation.PartitionTableRepair =>
             "Partition tables present are detected, when all partition tables is selected. Select Rigid Disk Block to scan or repair a Rigid Disk Block, which is damaged and not detected.",
         _ =>
-            "Only partitions with Amiga file systems FFS, PFS3 and SFS including partitions in PiStorm Rigid Disk Blocks and partitions with FAT32 and NTFS file systems are listed. If partitions are missing due to a damaged partition table, repair partition table first. FAT32 and NTFS file systems are salvaged as plain directories and files without UAE metadata."
+            "Only partitions with Amiga file systems FFS, PFS3 and SFS including partitions in PiStorm Rigid Disk Blocks and partitions with FAT32, NTFS and exFAT file systems are listed. If partitions are missing due to a damaged partition table, repair partition table first. FAT32, NTFS and exFAT file systems are salvaged as plain directories and files without UAE metadata."
     };
 
     /// <summary>
