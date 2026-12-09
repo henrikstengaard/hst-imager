@@ -167,13 +167,14 @@ public abstract class ExFatPartitionTestBase
     {
         await UseFileSystem(testCommandHelper, path, tableType, partitionNumber, true, fileSystem =>
         {
-            var separatorIndex = name.LastIndexOf('\\');
+            var fileSystemPath = ToFileSystemPath(name);
+            var separatorIndex = fileSystemPath.LastIndexOf(Path.DirectorySeparatorChar);
             if (separatorIndex > 0)
             {
-                fileSystem.CreateDirectory(name[..separatorIndex]);
+                fileSystem.CreateDirectory(fileSystemPath[..separatorIndex]);
             }
 
-            using var stream = fileSystem.OpenFile(name, FileMode.Create, FileAccess.ReadWrite);
+            using var stream = fileSystem.OpenFile(fileSystemPath, FileMode.Create, FileAccess.ReadWrite);
             stream.Write(data);
         });
     }
@@ -181,7 +182,7 @@ public abstract class ExFatPartitionTestBase
     protected static Task DeleteFile(TestCommandHelper testCommandHelper, string path, PartitionTableType tableType,
         string name, int partitionNumber = 1) =>
         UseFileSystem(testCommandHelper, path, tableType, partitionNumber, true,
-            fileSystem => fileSystem.DeleteFile(name));
+            fileSystem => fileSystem.DeleteFile(ToFileSystemPath(name)));
 
     protected static async Task<byte[]> ReadFile(TestCommandHelper testCommandHelper, string path,
         PartitionTableType tableType, string name, int partitionNumber = 1)
@@ -189,7 +190,7 @@ public abstract class ExFatPartitionTestBase
         byte[] data = null;
         await UseFileSystem(testCommandHelper, path, tableType, partitionNumber, false, fileSystem =>
         {
-            using var stream = fileSystem.OpenFile(name, FileMode.Open, FileAccess.Read);
+            using var stream = fileSystem.OpenFile(ToFileSystemPath(name), FileMode.Open, FileAccess.Read);
             using var memoryStream = new MemoryStream();
             stream.CopyTo(memoryStream);
             data = memoryStream.ToArray();
@@ -198,7 +199,7 @@ public abstract class ExFatPartitionTestBase
     }
 
     /// <summary>
-    /// Read all files in file system including files in sub directories.
+    /// Read all files in file system including files in sub directories. File names use backslash separators.
     /// </summary>
     protected static async Task<Dictionary<string, byte[]>> ReadFiles(TestCommandHelper testCommandHelper,
         string path, PartitionTableType tableType, int partitionNumber = 1)
@@ -211,11 +212,17 @@ public abstract class ExFatPartitionTestBase
                 using var stream = fileSystem.OpenFile(name, FileMode.Open, FileAccess.Read);
                 using var memoryStream = new MemoryStream();
                 stream.CopyTo(memoryStream);
-                files[name] = memoryStream.ToArray();
+                files[name.Replace(Path.DirectorySeparatorChar, '\\')] = memoryStream.ToArray();
             }
         });
         return files;
     }
+
+    /// <summary>
+    /// Convert path with backslash separators to path used by DiscUtils exFAT file system, which splits paths with
+    /// directory separator char of current operating system.
+    /// </summary>
+    private static string ToFileSystemPath(string name) => name.Replace('\\', Path.DirectorySeparatorChar);
 
     protected static async Task<long> ReadAvailableSpace(TestCommandHelper testCommandHelper, string path,
         PartitionTableType tableType, int partitionNumber = 1)
