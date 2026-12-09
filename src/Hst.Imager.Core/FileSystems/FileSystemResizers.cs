@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Hst.Imager.Core.FileSystems.ExFat;
 using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.FileSystems.Ntfs;
 
@@ -17,7 +18,8 @@ public static class FileSystemResizers
     public static readonly IReadOnlyList<IFileSystemResizer> All =
     [
         new Fat32FileSystemResizer(),
-        new NtfsFileSystemResizer()
+        new NtfsFileSystemResizer(),
+        new ExFatFileSystemResizer()
     ];
 
     /// <summary>
@@ -27,9 +29,11 @@ public static class FileSystemResizers
         new HashSet<string>(All.Select(x => x.Name), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Supported file systems as text, e.g. "FAT32 or NTFS".
+    /// Supported file systems as text, e.g. "FAT32, NTFS or exFAT".
     /// </summary>
-    public static string SupportedFileSystemsText => string.Join(" or ", All.Select(x => x.Name));
+    public static string SupportedFileSystemsText => All.Count > 1
+        ? $"{string.Join(", ", All.Take(All.Count - 1).Select(x => x.Name))} or {All[^1].Name}"
+        : All[0].Name;
 
     /// <summary>
     /// Find resizer for file system at offset in stream. Returns null, if file system isn't supported.

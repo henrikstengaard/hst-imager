@@ -276,7 +276,7 @@ Cluster size is only supported for FAT32 and exFAT file systems. If cluster size
 
 ## Move partition in Master Boot Record or Guid Partition Table
 
-Moves a primary partition in Master Boot Record or a partition in Guid Partition Table with FAT32 or NTFS file system to a new start sector keeping its size. Partition data is copied to the new position and the file system is updated with the new start sector. Partitions with other file systems can't be moved. The same command is available for Guid Partition Table as `gpt part move`.
+Moves a primary partition in Master Boot Record or a partition in Guid Partition Table with FAT32, NTFS or exFAT file system to a new start sector keeping its size. Partition data is copied to the new position and the file system is updated with the new start sector. Partitions with other file systems can't be moved. The same command is available for Guid Partition Table as `gpt part move`.
 
 **Backup important data before moving a partition. If moving is interrupted, e.g. by a power loss, data in the partition can be lost.**
 
@@ -297,13 +297,15 @@ hst.imager gpt part move 4gb.vhd 2 2097152
 
 ## Resize partition in Master Boot Record or Guid Partition Table
 
-Expands or shrinks a partition with FAT32 or NTFS file system in Master Boot Record or Guid Partition Table including its file system. Files are kept and relocated, if they are in the area cut off when shrinking. Expanding a FAT32 file system beyond the size its file allocation table has room for expands the file allocation table, which renumbers all clusters without moving data. The same command is available for Guid Partition Table as `gpt part resize`.
+Expands or shrinks a partition with FAT32, NTFS or exFAT file system in Master Boot Record or Guid Partition Table including its file system. Files are kept and relocated, if they are in the area cut off when shrinking. Expanding a FAT32 file system beyond the size its file allocation table has room for expands the file allocation table, which renumbers all clusters without moving data. The same command is available for Guid Partition Table as `gpt part resize`.
 
 **Backup important data before resizing a partition. If resizing is interrupted, e.g. by a power loss, data in the partition can be lost.**
 
 The file system is checked for errors before it's resized. Use chkdsk or fsck.vfat to repair file systems with errors. Cluster size is kept, so a FAT32 file system must have at least 65525 clusters and at most 268435445 clusters after resizing.
 
 An NTFS file system must be cleanly unmounted to be resized. Resizing is refused, if the NTFS file system is marked dirty, its log file has unwritten changes, or Windows is hibernated or uses Fast Startup. Shut down Windows completely with Fast Startup disabled, or run chkdsk /f, before resizing. An NTFS file system can have at most 4294967295 clusters, and compressed files at the end of the file system can't be relocated when shrinking. Volume shadow copies (restore points) become invalid when clusters are relocated.
+
+An exFAT file system must be cleanly unmounted to be resized. Resizing is refused, if the exFAT file system is marked dirty. Run chkdsk /f or fsck.exfat before resizing. exFAT file systems with two file allocation tables (TexFAT) are not supported. Expanding an exFAT file system beyond the size its file allocation table has room for expands the file allocation table, which renumbers all clusters without moving data. Contiguous files with clusters relocated when shrinking get a cluster chain in the file allocation table, and lost clusters, which are allocated but not used by any file or directory, are freed.
 
 Size is rounded up to whole sectors and must fit in free space up to next partition or end of disk. Size `*` uses all of it up to the max size of the file system for its cluster size.
 
@@ -329,7 +331,7 @@ hst.imager gpt part resize 4gb.vhd 2 1gb --start-sector 2097152
 
 ## Calculate min size of partition in Master Boot Record or Guid Partition Table
 
-Calculates the min size a partition with FAT32 or NTFS file system in Master Boot Record or Guid Partition Table can be resized to without changing it. The file system is checked, which can take a while for large partitions. A partition resized to its min size has little or no free space left. The same command is available for Guid Partition Table as `gpt part min-size`.
+Calculates the min size a partition with FAT32, NTFS or exFAT file system in Master Boot Record or Guid Partition Table can be resized to without changing it. The file system is checked, which can take a while for large partitions. A partition resized to its min size has little or no free space left. The same command is available for Guid Partition Table as `gpt part min-size`.
 
 Example of calculating min size of partition number 1 in Master Boot Record on a 4GB vhd image file:
 ```

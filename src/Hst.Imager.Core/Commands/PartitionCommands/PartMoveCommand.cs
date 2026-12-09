@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Move partition with FAT32 or NTFS file system in master boot record or guid partition table keeping its size.
+/// Move partition with FAT32, NTFS or exFAT file system in master boot record or guid partition table keeping its size.
 /// Partition data is moved and file system in partition is updated with new start sector. Partitions with other file
 /// systems can't be moved, as their file systems also store the start sector.
 /// </summary>
@@ -76,7 +76,7 @@ public class PartMoveCommand : BasicPartitionCommandBase
         var partition = partitionResult.Value;
         var offset = partition.StartSector * table.SectorSize;
 
-        // other file systems like exFAT also store start sector, which isn't updated
+        // other file systems also store start sector, which isn't updated
         var resizer = await FileSystemResizers.Find(stream, offset, token);
         if (resizer == null)
         {
