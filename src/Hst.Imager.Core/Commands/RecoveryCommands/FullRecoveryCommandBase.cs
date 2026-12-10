@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Amiga.RigidDiskBlocks.Recovery;
 using Hst.Core;
+using Hst.Imager.Core.FileSystems.ExFat.Doctor;
 using Hst.Imager.Core.FileSystems.Fat32.Doctor;
 using Hst.Imager.Core.FileSystems.Ntfs.Doctor;
 using Hst.Imager.Core.Helpers;
@@ -17,10 +18,10 @@ namespace Hst.Imager.Core.Commands.RecoveryCommands;
 
 /// <summary>
 /// Full scan or repair of disk scanning or repairing partition tables, then reading partitions and scanning or
-/// repairing Amiga file systems in rigid disk block partitions and FAT32 and NTFS file systems in master boot record
-/// and guid partition table partitions. A disk includes PiStorm rigid disk blocks in master boot record and guid partition
-/// table partitions. Partition table and file system results are written to the same log file and combined in one
-/// report.
+/// repairing Amiga file systems in rigid disk block partitions and FAT32, NTFS and exFAT file systems in master boot
+/// record and guid partition table partitions. A disk includes PiStorm rigid disk blocks in master boot record and guid
+/// partition table partitions. Partition table and file system results are written to the same log file and combined
+/// in one report.
 /// </summary>
 public abstract class FullRecoveryCommandBase(
     ILogger logger,
@@ -329,9 +330,9 @@ public abstract class FullRecoveryCommandBase(
     }
 
     /// <summary>
-    /// Scan or repair FAT32 and NTFS file systems in master boot record or guid partition table partitions of disk
-    /// path or partition table path, e.g. "disk.img" or "disk.img\mbr". Guid partition table is used for disk path,
-    /// if present. Otherwise master boot record.
+    /// Scan or repair FAT32, NTFS and exFAT file systems in master boot record or guid partition table partitions of
+    /// disk path or partition table path, e.g. "disk.img" or "disk.img\mbr". Guid partition table is used for disk
+    /// path, if present. Otherwise master boot record.
     /// </summary>
     private async Task RecoverPartitionFileSystems(List<IPhysicalDrive> drives, string fullLogPath,
         string separator, string[] pathComponents, RecoveryReport report, CancellationToken token)
@@ -373,8 +374,8 @@ public abstract class FullRecoveryCommandBase(
     }
 
     /// <summary>
-    /// Read partitions in first partition table found and detect FAT32 and NTFS file systems in them. PiStorm rigid
-    /// disk block partitions and protective master boot record partitions are not returned.
+    /// Read partitions in first partition table found and detect FAT32, NTFS and exFAT file systems in them. PiStorm
+    /// rigid disk block partitions and protective master boot record partitions are not returned.
     /// </summary>
     private async Task<IReadOnlyList<(RecoveryPartition Partition, bool IsSupported)>> ReadPartitions(
         List<IPhysicalDrive> drives, IEnumerable<string> partitionTables)
@@ -406,7 +407,8 @@ public abstract class FullRecoveryCommandBase(
             foreach (var partition in partitions.Where(x => !x.IsPiStormRdb && !x.IsProtective))
             {
                 result.Add((partition, await Fat32DoctorVolume.HasFileSystem(stream, partition.Offset) ||
-                                       await NtfsDoctorVolume.HasFileSystem(stream, partition.Offset, partition.Size)));
+                                       await NtfsDoctorVolume.HasFileSystem(stream, partition.Offset, partition.Size) ||
+                                       await ExFatDoctorVolume.HasFileSystem(stream, partition.Offset)));
             }
 
             return result;

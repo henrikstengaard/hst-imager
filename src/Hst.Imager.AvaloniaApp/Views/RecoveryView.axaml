@@ -8,7 +8,7 @@
              x:DataType="vm:RecoveryViewModel">
 
   <controls:PageLayout Title="Recovery"
-                       Description="Scan and repair partition tables, Amiga file systems and FAT32 and NTFS file systems and salvage files from damaged file systems.">
+                       Description="Scan and repair partition tables, Amiga file systems and FAT32, NTFS and exFAT file systems and salvage files from damaged file systems.">
     <StackPanel Spacing="8">
       <views:MediaSelectionCard DataContext="{Binding Source}" />
 
