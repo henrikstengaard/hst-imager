@@ -4,7 +4,7 @@ using Hst.Imager.Core.Commands;
 namespace Hst.Imager.ConsoleApp;
 
 /// <summary>
-/// Commands moving and resizing partitions with FAT32, NTFS or exFAT file system shared by master boot record and guid
+/// Commands moving and resizing partitions with FAT32, NTFS, exFAT or ext2/3/4 file system shared by master boot record and guid
 /// partition table.
 /// </summary>
 public static class PartCommandFactory
@@ -26,7 +26,7 @@ public static class PartCommandFactory
             Description = "Start sector to move partition to."
         };
 
-        var command = new Command("move", "Move partition with FAT32, NTFS or exFAT file system, which is updated with new start sector.");
+        var command = new Command("move", "Move partition with FAT32, NTFS, exFAT or ext2/3/4 file system. FAT32, NTFS and exFAT file systems are updated with new start sector.");
         command.SetAction((ParseResult ctx) =>
         {
             var path = ctx.GetValue(pathArgument);
@@ -68,7 +68,7 @@ public static class PartCommandFactory
             Description = "Check if partition can be resized without changing it."
         };
 
-        var command = new Command("resize", "Resize partition and FAT32, NTFS or exFAT file system in it.");
+        var command = new Command("resize", "Resize partition and FAT32, NTFS, exFAT or ext2/3/4 file system in it.");
         command.SetAction((ParseResult ctx) =>
         {
             var path = ctx.GetValue(pathArgument);
@@ -99,7 +99,7 @@ public static class PartCommandFactory
             Description = "Partition number to calculate min size for."
         };
 
-        var command = new Command("min-size", "Calculate min size partition with FAT32, NTFS or exFAT file system can be resized to.");
+        var command = new Command("min-size", "Calculate min size partition with FAT32, NTFS, exFAT or ext2/3/4 file system can be resized to.");
         command.SetAction((ParseResult ctx) =>
         {
             var path = ctx.GetValue(pathArgument);

@@ -34,6 +34,11 @@ public interface IFileSystemResizer
     string Name { get; }
 
     /// <summary>
+    /// File system types read from partitions, which resizer supports. Defaults to name of file system.
+    /// </summary>
+    IReadOnlyList<string> FileSystemTypes => [Name];
+
+    /// <summary>
     /// File system can be expanded.
     /// </summary>
     bool CanGrow { get; }

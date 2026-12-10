@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Resize partition in master boot record or guid partition table including FAT32, NTFS or exFAT file system in it.
+/// Resize partition in master boot record or guid partition table including FAT32, NTFS, exFAT or ext2/3/4 file system in it.
 /// </summary>
 public class PartResizeCommand : BasicPartitionCommandBase
 {

@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Hst.Imager.Core.Commands.PartitionCommands;
 
 /// <summary>
-/// Calculate min size partition with FAT32, NTFS or exFAT file system in master boot record or guid partition table
+/// Calculate min size partition with FAT32, NTFS, exFAT or ext2/3/4 file system in master boot record or guid partition table
 /// can be resized to without changing it.
 /// </summary>
 public class PartMinSizeCommand : BasicPartitionCommandBase

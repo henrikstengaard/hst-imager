@@ -307,7 +307,7 @@ public class PartitionViewModel : ViewModelBase
     public string ExistingPartitionHelpText => _selectedPartition switch
     {
         { CanResize: true, CanMove: true } =>
-            "Partition and its file system can be moved and resized. Backup important data before moving or resizing. Deleted files, which can be undeleted, might be lost when shrinking. NTFS file systems must be cleanly shut down, not hibernated or with Windows Fast Startup.",
+            "Partition and its file system can be moved and resized. Backup important data before moving or resizing. Deleted files, which can be undeleted, might be lost when shrinking. NTFS file systems must be cleanly shut down, not hibernated or with Windows Fast Startup. Ext file systems must be cleanly unmounted.",
         { CanMove: true } =>
             "Partition can be moved, but not resized, as its file system isn't supported. Backup important data before moving.",
         { MovableStart: not null } => "Partition can't be moved or resized, when it's formatted.",
@@ -388,7 +388,7 @@ public class PartitionViewModel : ViewModelBase
         { IsCut: true } => "Cancel moving selected partition",
         { CanMove: false, MovableStart: not null } => "Partition can't be moved, when it's formatted",
         { CanMove: false } =>
-            "Only new partitions, existing Rigid Disk Block partitions and existing partitions with FAT32, NTFS or exFAT file system can be moved",
+            "Only new partitions, existing Rigid Disk Block partitions and existing partitions with FAT32, NTFS, exFAT or ext2/3/4 file system can be moved",
         _ => "Cut selected partition to move it to unallocated space, also on the other side of other partitions"
     };
 

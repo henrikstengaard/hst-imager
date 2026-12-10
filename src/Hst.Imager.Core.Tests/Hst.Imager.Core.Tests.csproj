@@ -143,6 +143,9 @@
       <None Update="TestData\Ext\ext4.img">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>
+      <None Update="TestData\ext\ext-resize-test-images.zip">
+        <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      </None>
       <None Update="TestData\Zip\amiga.zip">
         <CopyToOutputDirectory>Always</CopyToOutputDirectory>
       </None>
