@@ -131,7 +131,7 @@ public static class RecoveryCommandFactory
         };
         var recoveryLogOption = CreateRecoveryLogOption();
 
-        var command = new Command("scan", "Full scan of partition tables, Amiga file systems in rigid disk block partitions and FAT32, NTFS and exFAT file systems in master boot record and guid partition table partitions without writing any changes.");
+        var command = new Command("scan", "Full scan of partition tables, Amiga file systems in rigid disk block partitions and FAT32, NTFS, exFAT and ext2/3/4 file systems in master boot record and guid partition table partitions without writing any changes.");
         command.SetAction(async (ParseResult ctx) =>
         {
             await CommandHandler.RecoveryFullScan(ctx.GetValue(pathArgument), ctx.GetValue(recoveryLogOption));
@@ -152,7 +152,7 @@ public static class RecoveryCommandFactory
         var yesOption = CreateYesOption();
         var recoveryLogOption = CreateRecoveryLogOption();
 
-        var command = new Command("repair", "Full repair of partition tables, Amiga file systems in rigid disk block partitions and FAT32, NTFS and exFAT file systems in master boot record and guid partition table partitions. Repair writes to disk and should be done on a backup.");
+        var command = new Command("repair", "Full repair of partition tables, Amiga file systems in rigid disk block partitions and FAT32, NTFS, exFAT and ext2/3/4 file systems in master boot record and guid partition table partitions. Repair writes to disk and should be done on a backup.");
         command.SetAction(async (ParseResult ctx) =>
         {
             await CommandHandler.RecoveryFullRepair(ctx.GetValue(pathArgument), ctx.GetValue(modeOption),
@@ -168,7 +168,7 @@ public static class RecoveryCommandFactory
 
     private static Command CreateFs()
     {
-        var command = new Command("fs", "Scan, repair and salvage Amiga file systems (FFS, PFS3 and SFS) and FAT32, NTFS and exFAT file systems.");
+        var command = new Command("fs", "Scan, repair and salvage Amiga file systems (FFS, PFS3 and SFS) and FAT32, NTFS, exFAT and ext2/3/4 file systems.");
 
         command.Add(CreateFsScan());
         command.Add(CreateFsRepair());
@@ -226,7 +226,7 @@ public static class RecoveryCommandFactory
         };
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to write for Amiga names, protection bits and comments. Not used for FAT32, NTFS and exFAT file systems.",
+            Description = "Type of UAE metadata to write for Amiga names, protection bits and comments. Not used for FAT32, NTFS, exFAT and ext2/3/4 file systems.",
             DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
         };
         var noOrphansOption = new Option<bool>("--no-orphans", ["-no"])

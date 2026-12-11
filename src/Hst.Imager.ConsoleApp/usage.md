@@ -276,7 +276,7 @@ Cluster size is only supported for FAT32 and exFAT file systems. If cluster size
 
 ## Move partition in Master Boot Record or Guid Partition Table
 
-Moves a primary partition in Master Boot Record or a partition in Guid Partition Table with FAT32, NTFS, exFAT or ext2/3/4 file system to a new start sector keeping its size. Partition data is copied to the new position and FAT32, NTFS and exFAT file systems are updated with the new start sector. Ext file systems don't store their start sector. Partitions with other file systems can't be moved. The same command is available for Guid Partition Table as `gpt part move`.
+Moves a primary partition in Master Boot Record or a partition in Guid Partition Table with FAT32, NTFS, exFAT or ext2/3/4 file system to a new start sector keeping its size. Partition data is copied to the new position and FAT32, NTFS, exFAT and ext2/3/4 file systems are updated with the new start sector. Ext file systems don't store their start sector. Partitions with other file systems can't be moved. The same command is available for Guid Partition Table as `gpt part move`.
 
 **Backup important data before moving a partition. If moving is interrupted, e.g. by a power loss, data in the partition can be lost.**
 
@@ -659,7 +659,7 @@ hst.imager rdb part update 4gb.vhd 1 --max-transfer 130560
 
 ## Recovery
 
-Recovery commands scan and repair partition tables, Amiga file systems and FAT32, NTFS and exFAT file systems and salvage directories and files from damaged file systems.
+Recovery commands scan and repair partition tables, Amiga file systems and FAT32, NTFS, exFAT and ext2/3/4 file systems and salvage directories and files from damaged file systems.
 
 Supported partition tables and file systems:
 - Rigid Disk Block (RDB), also in PiStorm RDB partitions: scan and repair. Repair fixes checksums, block pointers and partitions using file systems found on disk or rebuilds the Rigid Disk Block from file systems found on disk.
@@ -669,6 +669,7 @@ Supported partition tables and file systems:
 - FAT32 in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Repair restores boot sector from backup boot sector, fixes file allocation tables, invalid and cross-linked cluster chains, file sizes, directory entries and free cluster count and saves lost cluster chains as files `FILEnnnn.CHK` in a `FOUND.nnn` directory in the root directory.
 - NTFS in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Scan checks boot sector and backup boot sector, MFT mirror, MFT records, clusters used by files, MFT bitmap, cluster bitmap and directory indexes. Repair is limited and only restores boot sector from backup boot sector or backup boot sector from boot sector, restores damaged system MFT records from MFT mirror or MFT mirror from MFT and fixes MFT bitmap and cluster bitmap. Damaged MFT records, cross-linked clusters and directory indexes are reported, but not repaired. When repair writes changes, the log file is reset and the volume is marked dirty, so Windows runs chkdsk to complete the repair, when the disk is mounted next time. Repair isn't possible, if Windows is hibernated or Fast Startup is enabled. Salvage reads directories from MFT records instead of directory indexes, so files are salvaged even if directory indexes are damaged. Compressed and sparse files are salvaged, while encrypted files, reparse points (e.g. symbolic links) and alternate data streams are skipped.
 - exFAT in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Scan checks main and backup boot regions, file allocation table, allocation bitmap, up-case table, directory entry sets with set checksums and name hashes, cluster chains and contiguous clusters used by files and directories and percent in use. Repair restores main boot region from backup boot region or backup boot region from main boot region, fixes directory entry sets, invalid and cross-linked cluster chains, data lengths, the allocation bitmap and percent in use, writes the recommended up-case table, if it's damaged, and clears the volume dirty flag. Lost clusters, which are allocated in the allocation bitmap, but not used by any file or directory, are freed. exFAT file systems with two file allocation tables (TexFAT) can be scanned and salvaged, but not repaired.
+- ext2, ext3 and ext4 in Master Boot Record and Guid Partition Table partitions: scan, repair and salvage. Scan checks superblock and group descriptors, inodes, extent trees and block maps, extended attribute blocks, journal and orphan inodes, directories including hashed directory indexes, directory connectivity, link counts, block and inode bitmaps and free counts including metadata checksums. Repair restores superblock and group descriptors from backups, fixes checksums, invalid inodes, extent tree and block map entries, inode sizes and block counts, directory entries, link counts, bitmaps and free counts, clears invalid hashed directory indexes and orphan lists and connects unattached files and directories to `lost+found` as `#inode`. Blocks used by more than one inode are reported, but not repaired. Journal isn't replayed, so repair isn't done, if journal needs recovery: mount the file system in Linux or run e2fsck to recover journal first. Salvage reads directories and files from inodes, also from file systems with inline data, and skips symbolic links, devices, fifos and sockets. File systems with bigalloc, meta_bg or sparse_super2 feature aren't supported.
 
 A detailed log is written for each recovery command. The log is written next to the image file or in the home directory for physical drives, unless a path is set with `--recovery-log`.
 
@@ -714,7 +715,7 @@ hst.imager recovery pt repair 4gb.vhd\rdb --mode rebuild --yes
 
 ### Full scan
 
-Scans partition tables and file systems in all Rigid Disk Block partitions with supported file systems and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions without writing any changes. Full scan of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system scans are written to the same log file.
+Scans partition tables and file systems in all Rigid Disk Block partitions with supported file systems and FAT32, NTFS, exFAT and ext2/3/4 file systems in Master Boot Record and Guid Partition Table partitions without writing any changes. Full scan of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system scans are written to the same log file.
 
 Example of full scan of partition tables and file systems on a 4GB vhd image file:
 ```
@@ -728,7 +729,7 @@ hst.imager recovery scan 4gb.vhd\rdb
 
 ### Full repair
 
-Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems and FAT32, NTFS and exFAT file systems in Master Boot Record and Guid Partition Table partitions. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
+Repairs partition tables, reads partitions again and repairs file systems in all Rigid Disk Block partitions with supported file systems and FAT32, NTFS, exFAT and ext2/3/4 file systems in Master Boot Record and Guid Partition Table partitions. Full repair of a disk includes PiStorm Rigid Disk Blocks in Master Boot Record and Guid Partition Table partitions. Partition table and file system repairs are written to the same log file. Rigid Disk Block repair mode can be set with `--mode` like repair partition table.
 
 Example of full repair of partition tables and file systems on a 4GB vhd image file:
 ```
@@ -742,7 +743,7 @@ hst.imager recovery repair 4gb.vhd\rdb --yes
 
 ### Scan file system
 
-Scans file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS or exFAT file system in a Master Boot Record or Guid Partition Table partition for errors without writing any changes. Rigid Disk Block partition is selected by device name or partition number, Master Boot Record and Guid Partition Table partitions by partition number.
+Scans file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS, exFAT or ext2/3/4 file system in a Master Boot Record or Guid Partition Table partition for errors without writing any changes. Rigid Disk Block partition is selected by device name or partition number, Master Boot Record and Guid Partition Table partitions by partition number.
 
 Example of scanning file system in partition DH0 in Rigid Disk Block on a 4GB vhd image file:
 ```
@@ -761,7 +762,7 @@ hst.imager recovery fs scan 4gb.img\mbr\1
 
 ### Repair file system
 
-Repairs file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS or exFAT file system in a Master Boot Record or Guid Partition Table partition. NTFS repair is limited, see supported file systems above, and chkdsk should be run in Windows afterwards.
+Repairs file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS, exFAT or ext2/3/4 file system in a Master Boot Record or Guid Partition Table partition. NTFS repair is limited, see supported file systems above, and chkdsk should be run in Windows afterwards.
 
 Example of repairing file system in partition number 1 in Rigid Disk Block on a 4GB vhd image file:
 ```
@@ -783,9 +784,14 @@ Example of repairing exFAT file system in Guid Partition Table partition number 
 hst.imager recovery fs repair 4gb.img\gpt\1
 ```
 
+Example of repairing ext4 file system in Master Boot Record partition number 2 on a 4GB image file:
+```
+hst.imager recovery fs repair 4gb.img\mbr\2
+```
+
 ### Salvage file system
 
-Salvages directories and files from file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS or exFAT file system in a Master Boot Record or Guid Partition Table partition to a directory. The file system is never written to, so salvage can be used on damaged file systems, which can't be repaired. Amiga names, protection bits and comments are written as UAE metadata, UAEFSDB (default, supported by WinUAE, FS-UAE and Amiberry) or UAE metafiles (supported by FS-UAE) with `--uaemetadata`. Directories and files from FAT32, NTFS and exFAT file systems are written as plain directories and files with their long names and `--uaemetadata` is not used. Directories and files, which can't be reached from root directory, are salvaged to a lost directory, unless `--no-orphans` is set.
+Salvages directories and files from file system in a Rigid Disk Block partition, .adf file or FAT32, NTFS, exFAT or ext2/3/4 file system in a Master Boot Record or Guid Partition Table partition to a directory. The file system is never written to, so salvage can be used on damaged file systems, which can't be repaired. Amiga names, protection bits and comments are written as UAE metadata, UAEFSDB (default, supported by WinUAE, FS-UAE and Amiberry) or UAE metafiles (supported by FS-UAE) with `--uaemetadata`. Directories and files from FAT32, NTFS, exFAT and ext2/3/4 file systems are written as plain directories and files with their long names and `--uaemetadata` is not used. Directories and files, which can't be reached from root directory, are salvaged to a lost directory, unless `--no-orphans` is set.
 
 Example of salvaging directories and files from partition DH0 in Rigid Disk Block on a 4GB vhd image file to directory salvaged:
 ```

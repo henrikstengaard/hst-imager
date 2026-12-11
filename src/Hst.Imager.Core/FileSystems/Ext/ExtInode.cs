@@ -43,9 +43,38 @@ public class ExtInode
     private void SetU32(int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(Data.AsSpan(offset), value);
 
     public ushort Mode => U16(0x0);
-    public long Size => U32(0x4) | (long)U32(0x6c) << 32;
-    public ushort LinksCount => U16(0x1a);
-    public uint Flags => U32(0x20);
+
+    public long Size
+    {
+        get => U32(0x4) | (long)U32(0x6c) << 32;
+        set
+        {
+            SetU32(0x4, (uint)value);
+            SetU32(0x6c, (uint)(value >> 32));
+        }
+    }
+
+    /// <summary>
+    /// Deletion time, which is next inode in orphan list for orphan inodes.
+    /// </summary>
+    public uint Dtime
+    {
+        get => U32(0x14);
+        set => SetU32(0x14, value);
+    }
+
+    public ushort LinksCount
+    {
+        get => U16(0x1a);
+        set => SetU16(0x1a, value);
+    }
+
+    public uint Flags
+    {
+        get => U32(0x20);
+        set => SetU32(0x20, value);
+    }
+
     public uint Generation => U32(0x64);
     public int ExtraIsize => Data.Length > GoodOldInodeSize ? U16(0x80) : 0;
 
@@ -53,6 +82,35 @@ public class ExtInode
     public bool IsRegular => (Mode & TypeMask) == TypeRegular;
     public bool IsSymlink => (Mode & TypeMask) == TypeSymlink;
     public bool HasFlag(uint flag) => (Flags & flag) != 0;
+
+    /// <summary>
+    /// Inode has a valid file type: regular file, directory, symlink, character device, block device, fifo or
+    /// socket.
+    /// </summary>
+    public bool HasValidType => (Mode & TypeMask) is TypeRegular or TypeDirectory or TypeSymlink or 0x2000 or 0x6000
+        or 0x1000 or 0xc000;
+
+    /// <summary>
+    /// Get last modification time. Seconds are extended with epoch bits from extra time field, if inode is large
+    /// enough to have it.
+    /// </summary>
+    public DateTime GetModifiedTime()
+    {
+        long seconds = (int)U32(0x10);
+        if (Data.Length > GoodOldInodeSize && ExtraIsize >= 12 && GoodOldInodeSize + 12 <= Data.Length)
+        {
+            seconds += (long)(U32(0x88) & 3) << 32;
+        }
+
+        try
+        {
+            return DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return default;
+        }
+    }
 
     /// <summary>
     /// The 60 bytes i_block with block map or extent tree root.

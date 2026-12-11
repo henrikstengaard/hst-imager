@@ -64,6 +64,13 @@ public class ExtVolume
     }
 
     /// <summary>
+    /// Create volume with superblock and group descriptors, which are not checked. Used by ext doctor and salvager
+    /// reading damaged file systems.
+    /// </summary>
+    public static ExtVolume Create(Stream stream, long offset, ExtSuperBlock superBlock,
+        IReadOnlyList<ExtGroupDescriptor> groups) => new(stream, offset, superBlock, groups);
+
+    /// <summary>
     /// Read superblock at offset in stream. Returns error, if stream doesn't have an ext file system at offset.
     /// </summary>
     public static async Task<Result<ExtSuperBlock>> ReadSuperBlock(Stream stream, long offset,
@@ -210,6 +217,20 @@ public class ExtVolume
                 "Ext file system with external journal isn't supported for moving and resizing"));
         }
 
+        return CheckLayout(superBlock);
+    }
+
+    /// <summary>
+    /// Check superblock has a valid layout: block size, blocks and inodes per group, inode size, group descriptor
+    /// size, first data block, inodes count and reserved group descriptor table blocks.
+    /// </summary>
+    public static Result CheckLayout(ExtSuperBlock superBlock)
+    {
+        if (superBlock.Magic != ExtSuperBlock.MagicValue || superBlock.LogBlockSize > 6)
+        {
+            return new Result(new Error("Ext superblock not found"));
+        }
+
         var blockSize = superBlock.BlockSize;
         var inodeSize = superBlock.InodeSize;
         var descriptorSize = superBlock.DescriptorSize;
@@ -218,6 +239,7 @@ public class ExtVolume
         if (superBlock.LogClusterSize != superBlock.LogBlockSize ||
             superBlock.ClustersPerGroup != blocksPerGroup ||
             superBlock.FirstDataBlock != (blockSize == 1024 ? 1U : 0U) ||
+            blocksPerGroup == 0 || inodesPerGroup == 0 ||
             blocksPerGroup % 8 != 0 || blocksPerGroup > blockSize * 8L ||
             inodesPerGroup % 8 != 0 || inodesPerGroup > blockSize * 8L ||
             inodeSize < 128 || inodeSize > blockSize || (inodeSize & (inodeSize - 1)) != 0 ||
