@@ -20,6 +20,7 @@ Hst Imager Gui:
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with FAT32 file system to partition page.
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with NTFS file system to partition page.
 - Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with exFAT file system to partition page.
+- Add moving and resizing existing Master Boot Record and Guid Partition Table partitions with ext2, ext3 and ext4 file systems to partition page.
 - Fix FAT32 format writing volume label in boot sector padded with zeros instead of spaces, which made fsck.vfat report boot sector and root directory labels as different.
 - Add scanning, repairing and salvaging FAT32 file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Full scan and full repair of a disk also scans and repairs FAT32 file systems. FAT32 file systems are salvaged as plain directories and files with long names.
 - Add scanning, repairing and salvaging NTFS file systems in Master Boot Record and Guid Partition Table partitions to recovery page. NTFS repair is limited to boot sectors, MFT mirror, MFT bitmap and cluster bitmap and marks the file system dirty, so Windows runs chkdsk at next mount. Full scan and full repair of a disk also scans and repairs NTFS file systems.
@@ -44,6 +45,7 @@ Hst Imager console:
 - Add mbr part min-size and gpt part min-size commands to calculate the min size a partition with FAT32 file system can be resized to.
 - Add NTFS file system support to mbr part move, gpt part move, mbr part resize, gpt part resize, mbr part min-size and gpt part min-size commands. Shrinking relocates clusters after the new end and updates MFT records. NTFS file systems, which are dirty, hibernated or have an unclean log file, are not resized.
 - Add exFAT file system support to mbr part move, gpt part move, mbr part resize, gpt part resize, mbr part min-size and gpt part min-size commands. Shrinking relocates clusters after the new end, and expanding beyond the size the file allocation table has room for expands it. exFAT file systems, which are dirty, are not resized.
+- Add ext2, ext3 and ext4 file system support to mbr part move, gpt part move, mbr part resize, gpt part resize, mbr part min-size and gpt part min-size commands. Shrinking relocates blocks and inodes after the new end, and expanding adds block groups using reserved group descriptor table blocks. Ext file systems, which are not cleanly unmounted or need journal recovery, are not resized.
 - Fix rdb part move command moving wrong data, when partition starts or is moved beyond 4GB.
 - Fix rdb part move command not updating position stored in Smart File System (SFS0). Partitions with a damaged DOS\0-7, PFS3 or SFS0 file system must be repaired before they can be moved.
 - Fix cancelling rdb part move command damaging data, when a partition not formatted or with another file system is moved to a position overlapping its current position.

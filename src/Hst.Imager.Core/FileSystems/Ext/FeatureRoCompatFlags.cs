@@ -51,7 +51,7 @@ public enum FeatureRoCompatFlags
     /// <summary>
     /// This filesystem supports metadata checksumming. (RO_COMPAT_METADATA_CSUM; implies RO_COMPAT_GDT_CSUM, though GDT_CSUM must not be set)
     /// </summary>
-    RO_COMPAT_METADATA_CSUM = 400,
+    RO_COMPAT_METADATA_CSUM = 0x400,
     /// <summary>
     /// Filesystem supports replicas. This feature is neither in the kernel nor e2fsprogs.
     /// </summary>

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Hst.Imager.Core.FileSystems.ExFat;
+using Hst.Imager.Core.FileSystems.Ext;
 using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.FileSystems.Ntfs;
 
@@ -19,17 +20,18 @@ public static class FileSystemResizers
     [
         new Fat32FileSystemResizer(),
         new NtfsFileSystemResizer(),
-        new ExFatFileSystemResizer()
+        new ExFatFileSystemResizer(),
+        new ExtFileSystemResizer()
     ];
 
     /// <summary>
     /// Names of file systems, which partitions can be moved and resized with.
     /// </summary>
     public static readonly IReadOnlySet<string> SupportedFileSystemTypes =
-        new HashSet<string>(All.Select(x => x.Name), StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>(All.SelectMany(x => x.FileSystemTypes), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Supported file systems as text, e.g. "FAT32, NTFS or exFAT".
+    /// Supported file systems as text, e.g. "FAT32, NTFS, exFAT or ext2/3/4".
     /// </summary>
     public static string SupportedFileSystemsText => All.Count > 1
         ? $"{string.Join(", ", All.Take(All.Count - 1).Select(x => x.Name))} or {All[^1].Name}"
