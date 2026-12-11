@@ -91,7 +91,13 @@ public class ExtSuperBlock
     public uint ClustersPerGroup => U32(0x24);
     public uint InodesPerGroup => U32(0x28);
     public ushort Magic => U16(0x38);
-    public ushort State => U16(0x3a);
+
+    public ushort State
+    {
+        get => U16(0x3a);
+        set => SetU16(0x3a, value);
+    }
+
     public uint RevLevel => U32(0x4c);
     public uint FirstInode => RevLevel == 0 ? 11 : U32(0x54);
     public int InodeSize => RevLevel == 0 ? 128 : U16(0x58);
@@ -104,7 +110,13 @@ public class ExtSuperBlock
 
     public uint FeatureCompat => U32(0x5c);
     public uint FeatureIncompat => U32(0x60);
-    public uint FeatureRoCompat => U32(0x64);
+
+    public uint FeatureRoCompat
+    {
+        get => U32(0x64);
+        set => SetU32(0x64, value);
+    }
+
     public ReadOnlySpan<byte> Uuid => Data.AsSpan(0x68, 16);
 
     public ushort ReservedGdtBlocks
@@ -115,7 +127,12 @@ public class ExtSuperBlock
 
     public uint JournalInode => U32(0xe0);
     public uint JournalDevice => U32(0xe4);
-    public uint LastOrphan => U32(0xe8);
+    public uint LastOrphan
+    {
+        get => U32(0xe8);
+        set => SetU32(0xe8, value);
+    }
+
     public byte JournalBackupType => Data[0xfd];
 
     /// <summary>

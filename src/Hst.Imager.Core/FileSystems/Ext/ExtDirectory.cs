@@ -29,6 +29,20 @@ public static class ExtDirectory
     }
 
     /// <summary>
+    /// Write record length of directory entry at offset in block. Record lengths of 65536 bytes are encoded for
+    /// 64 KB blocks.
+    /// </summary>
+    public static void SetRecordLength(byte[] block, int offset, int blockSize, int length)
+    {
+        var value = blockSize < 65536
+            ? length
+            : length == blockSize
+                ? 65535
+                : (length & 65532) | ((length >> 16) & 3);
+        BinaryPrimitives.WriteUInt16LittleEndian(block.AsSpan(offset + 4), (ushort)value);
+    }
+
+    /// <summary>
     /// Remap inode numbers in directory entries in block. Returns null, if block has invalid directory entries,
     /// or if inode numbers are changed.
     /// </summary>
