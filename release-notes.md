@@ -26,8 +26,10 @@ Hst Imager Gui:
 - Add scanning, repairing and salvaging NTFS file systems in Master Boot Record and Guid Partition Table partitions to recovery page. NTFS repair is limited to boot sectors, MFT mirror, MFT bitmap and cluster bitmap and marks the file system dirty, so Windows runs chkdsk at next mount. Full scan and full repair of a disk also scans and repairs NTFS file systems.
 - Add scanning, repairing and salvaging exFAT file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Lost clusters are freed by repair and exFAT file systems with two file allocation tables (TexFAT) can only be scanned and salvaged. Full scan and full repair of a disk also scans and repairs exFAT file systems. exFAT file systems are salvaged as plain directories and files with long names.
 - Add scanning, repairing and salvaging ext2, ext3 and ext4 file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Repair isn't done, if journal needs recovery, and blocks used by more than one inode are reported, but not repaired. Full scan and full repair of a disk also scans and repairs ext2, ext3 and ext4 file systems. ext2, ext3 and ext4 file systems are salvaged as plain directories and files.
+- Rename blank page to create page.
 
 Hst Imager console:
+- Add create disk command to create a disk image file, which replaces blank command. Blank command is obsolete, logs a warning and will be removed in a future release.
 - Add original file size, optimized or compacted file size and percent reduced to optimize command output.
 - Add compact option to optimize command copying only used sectors to a new sparse image file (sparse img/hdf or dynamic vhd), which replaces the image file. Zero filled sectors are not written. Vhd image files are always compacted when optimized.
 - Add file systems option to optimize command examining FAT12/16/32, exFAT, OFS/FFS (DOS\0-7), PFS3 and SFS file systems in Rigid Disk Block, Master Boot Record and Guid Partition Table partitions, so free sectors are not copied when compacting.

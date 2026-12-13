@@ -12,7 +12,7 @@
 
 Hst Imager is an imaging tool to read and write disk images to and from physical drives. It supports reading from .rar, .zip, .gz, .xz compressed image files when writing to physical drive and writing to .zip, .gz compressed image files when reading from physical drive.
 
-This tool can be used to create new blank images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives.
+This tool can be used to create new disk images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives.
 
 > **Warning**
 > Hst Imager has been tested extensively regarding it's raw disk access.
@@ -62,7 +62,7 @@ Hst Imager Gui comes with following features:
 - Write image file to physical drive (supports reading from .rar, .zip, .gz, .xz compressed image files).
 - Compare physical drive and image file.
 - Transfer from one image file to another. This includes converting, importing and exporting from one image file to another and between .img/.hdf and .vhd (supports reading from .rar, .zip, .gz, .xz compressed image files).
-- Create blank .img/.hdf and .vhd image file.
+- Create .img/.hdf and .vhd disk image file.
 - Optimize image file size.
 - Format physical drive or image file with Master Boot Record, Guid Partition Table or Rigid Disk Block partition table, add partitions and format them.
 
@@ -145,7 +145,7 @@ Creating a dynamic sized vhd image file from a 64GB CF-card using Hst Imager wil
 
 Sparse files are files that allow for efficient storage of data by only allocating disk space for the non-empty parts of the file. This can be particularly useful when dealing with large files that contain a lot of empty or zero-filled data.
 
-Hst Imager supports creating sparse files when reading physical disk to an image file, creating blank image file or when transferring from one image file to another.
+Hst Imager supports creating sparse files when reading physical disk to an image file, creating disk image file or when transferring from one image file to another.
 
 A sparse file is not a regular file and might not be supported by all file systems, operating systems or applications. When a sparse file is created at a destination that does not support sparse files, the resulting file will be a regular file with the same size, but with all the zero filled (unused) sectors allocated.
 
@@ -153,7 +153,7 @@ When Hst Imager writes to a sparse file, it will only allocate disk space for th
 
 **Copying a sparse file will "expand" the file, so the resulting file will be a regular file with the same size as the original sparse file, but with all the zero filled (unused) sectors allocated.**
 
-**The sparse file can only be copied by creating a new blank image file and transfer from one sparse file to another.**
+**The sparse file can only be copied by creating a new disk image file and transfer from one sparse file to another.**
 
 A sparse file can be moved or renamed without affecting the sparse nature of the file.
 

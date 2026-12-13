@@ -1,5 +1,5 @@
-﻿# create blank 4gb image with compatible size (cf/sd/ssd friendly)
-blank 4gb.vhd 4000000000 --compatible
+﻿# create 4gb disk image with compatible size (cf/sd/ssd friendly)
+create disk 4gb.vhd 4000000000 --compatible
 
 # initialize rigid disk block
 rdb init 4gb.vhd

@@ -14,7 +14,7 @@
              Height="80" HorizontalAlignment="Left" Margin="2,0" />
 
       <TextBlock Foreground="{DynamicResource AppBodyForegroundBrush}" TextWrapping="Wrap"
-                 Text="Hst Imager is an imaging tool to read and write disk images to and from physical drives. This tool can be used to create new blank images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives." />
+                 Text="Hst Imager is an imaging tool to read and write disk images to and from physical drives. This tool can be used to create new disk images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives." />
 
       <Border Classes="warning">
         <TextBlock TextWrapping="Wrap">

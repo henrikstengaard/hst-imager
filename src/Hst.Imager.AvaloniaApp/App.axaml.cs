@@ -123,7 +123,7 @@ public partial class App : Application
         services.AddTransient<InfoViewModel>();
         services.AddTransient<TransferViewModel>();
         services.AddTransient<CompareViewModel>();
-        services.AddTransient<BlankViewModel>();
+        services.AddTransient<CreateDiskViewModel>();
         services.AddTransient<OptimizeViewModel>();
         services.AddTransient<FormatViewModel>();
         services.AddTransient<PartitionViewModel>();

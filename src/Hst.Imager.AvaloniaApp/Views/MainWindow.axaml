@@ -100,8 +100,8 @@
           <DataTemplate DataType="vm:CompareViewModel">
             <views:CompareView />
           </DataTemplate>
-          <DataTemplate DataType="vm:BlankViewModel">
-            <views:BlankView />
+          <DataTemplate DataType="vm:CreateDiskViewModel">
+            <views:CreateDiskView />
           </DataTemplate>
           <DataTemplate DataType="vm:OptimizeViewModel">
             <views:OptimizeView />

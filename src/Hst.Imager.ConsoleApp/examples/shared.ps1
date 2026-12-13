@@ -436,8 +436,8 @@ function CreateImage($hstImagerPath, $imagePath, $size)
 
     Write-Output ("Creating image file '{0}' of size {1}" -f $imagePath, $size)
 
-    # create blank image of size
-    & $hstImagerPath blank "$imagePath" "$size"
+    # create disk image of size
+    & $hstImagerPath create disk "$imagePath" "$size"
 
     # initialize rigid disk block for entire disk
     & $hstImagerPath rdb init "$imagePath"

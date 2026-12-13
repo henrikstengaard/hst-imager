@@ -12,10 +12,10 @@ namespace Hst.Imager.Core.Tests
     using Xunit;
     using File = System.IO.File;
 
-    public class GivenBlankCommand : CommandTestBase
+    public class GivenCreateDiskCommand : CommandTestBase
     {
         [Fact]
-        public async Task WhenCreateBlankImgThenDataIzZeroFilled()
+        public async Task WhenCreateDiskImgThenDataIzZeroFilled()
         {
             // arrange
             var path = $"{Guid.NewGuid()}.img";
@@ -24,9 +24,9 @@ namespace Hst.Imager.Core.Tests
             await testCommandHelper.AddTestMedia(path);
             var cancellationTokenSource = new CancellationTokenSource();
 
-            // act - create blank
-            var blankCommand = new BlankCommand(new NullLogger<BlankCommand>(), testCommandHelper, path, size, false);
-            var result = await blankCommand.Execute(cancellationTokenSource.Token);
+            // act - create disk
+            var createDiskCommand = new CreateDiskCommand(new NullLogger<CreateDiskCommand>(), testCommandHelper, path, size, false);
+            var result = await createDiskCommand.Execute(cancellationTokenSource.Token);
             Assert.True(result.IsSuccess);
 
             // assert data is zero filled
@@ -36,7 +36,7 @@ namespace Hst.Imager.Core.Tests
         }
 
         [Fact]
-        public async Task WhenCreateBlankVhdThenDataIzZeroFilled()
+        public async Task WhenCreateDiskVhdThenDataIzZeroFilled()
         {
             // arrange
             var path = $"{Guid.NewGuid()}.vhd";
@@ -44,9 +44,9 @@ namespace Hst.Imager.Core.Tests
             var testCommandHelper = new TestCommandHelper();
             var cancellationTokenSource = new CancellationTokenSource();
 
-            // act - create blank
-            var blankCommand = new BlankCommand(new NullLogger<BlankCommand>(), testCommandHelper, path, size, false);
-            var result = await blankCommand.Execute(cancellationTokenSource.Token);
+            // act - create disk
+            var createDiskCommand = new CreateDiskCommand(new NullLogger<CreateDiskCommand>(), testCommandHelper, path, size, false);
+            var result = await createDiskCommand.Execute(cancellationTokenSource.Token);
             Assert.True(result.IsSuccess);
 
             // get destination bytes from vhd

@@ -119,15 +119,15 @@ public class ImagingService : IImagingService
         ThrowIfFaulted(result);
     }
 
-    public async Task BlankAsync(string path, long size, bool compatibleSize,
+    public async Task CreateDiskAsync(string path, long size, bool compatibleSize,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken)
     {
         var stage = GetCacheStage(path, []);
-        progress.Report(new ProgressModel { Title = "Creating blank image", Stage = stage, PercentComplete = 50 });
+        progress.Report(new ProgressModel { Title = "Creating disk image", Stage = stage, PercentComplete = 50 });
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var cmd = new BlankCommand(_loggerFactory.CreateLogger<BlankCommand>(), commandHelper,
+        var cmd = new CreateDiskCommand(_loggerFactory.CreateLogger<CreateDiskCommand>(), commandHelper,
             path, new Size(size, Unit.Bytes), compatibleSize);
 
         var result = await cmd.Execute(cache.Token);

@@ -62,8 +62,8 @@ use_pfs3 = shared.confirm("Use PFS3 file system?", "enter = yes, no = DOS3")
 image_path = os.path.join(current_path, '{0}.vhd'.format(os.path.splitext(os.path.basename(whdload_lha_path))[0]))
 print('Creating image file \'{0}\''.format(image_path))
 
-# create blank image of calculated disk size
-shared.run_command([hst_imager_path, 'blank', image_path, str(disk_size)])
+# create disk image of calculated disk size
+shared.run_command([hst_imager_path, 'create', 'disk', image_path, str(disk_size)])
 
 # initialize rigid disk block for entire disk
 shared.run_command([hst_imager_path, 'rdb', 'init', image_path])

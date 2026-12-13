@@ -128,23 +128,26 @@ Example of transfer converting 4GB vhd image file to img image file:
 hst.imager transfer 4gb.vhd 4gb.img
 ```
 
-## Create a blank image file
+## Create a disk image file
 
-Creates a blank image file with a defined size.
+Creates a disk image file with a defined size.
 
-Example of displaying usage for creating a blank image file:
-```
-hst.imager blank
-```
+> **Note**
+> The `blank` command is obsolete and will be removed in a future release. Use `create disk` instead.
 
-Example of creating a blank 4GB vhd image file:
+Example of displaying usage for creating a disk image file:
 ```
-hst.imager blank 4gb.vhd 4gb
+hst.imager create disk
 ```
 
-Example of creating a blank 4GB img image file:
+Example of creating a 4GB vhd disk image file:
 ```
-hst.imager blank 4gb.img 4gb
+hst.imager create disk 4gb.vhd 4gb
+```
+
+Example of creating a 4GB img disk image file:
+```
+hst.imager create disk 4gb.img 4gb
 ```
 
 ## Optimize image file size

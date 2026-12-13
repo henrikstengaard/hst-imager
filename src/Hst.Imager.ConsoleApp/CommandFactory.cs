@@ -2,9 +2,11 @@
 
 namespace Hst.Imager.ConsoleApp
 {
+    using System;
     using System.CommandLine;
     using System.CommandLine.Parsing;
     using System.IO;
+    using System.Threading.Tasks;
     using Core.Commands;
     using Core.Models;
 
@@ -35,6 +37,7 @@ namespace Hst.Imager.ConsoleApp
             rootCommand.Add(LogFileOption);
             rootCommand.Add(VerboseOption);
             rootCommand.Add(CreateBlankCommand());
+            rootCommand.Add(CreateCreateCommand());
             rootCommand.Add(CreateConvertCommand());
             rootCommand.Add(CreateTransferCommand());
             rootCommand.Add(CreateFormatCommand());
@@ -418,6 +421,31 @@ namespace Hst.Imager.ConsoleApp
 
         private static Command CreateBlankCommand()
         {
+            var blankCommand = new Command("blank", "Create a blank image file. Obsolete, use 'create disk' instead. Blank will be removed in a future release!");
+            AddCreateDiskArguments(blankCommand, CommandHandler.Blank);
+
+            return blankCommand;
+        }
+
+        private static Command CreateCreateCommand()
+        {
+            var createCommand = new Command("create", "Create a disk image file.");
+            createCommand.Add(CreateCreateDiskCommand());
+
+            return createCommand;
+        }
+
+        private static Command CreateCreateDiskCommand()
+        {
+            var diskCommand = new Command("disk", "Create a disk image file.");
+            AddCreateDiskArguments(diskCommand, CommandHandler.CreateDisk);
+
+            return diskCommand;
+        }
+
+        private static void AddCreateDiskArguments(Command command,
+            Func<string, string, bool, Task> handler)
+        {
             var pathArgument = new Argument<string>("Path")
             {
                 Description = "Path to image file."
@@ -434,19 +462,16 @@ namespace Hst.Imager.ConsoleApp
                 DefaultValueFactory = (ArgumentResult _) => false
             };
 
-            var blankCommand = new Command("blank", "Create a blank image file.");
-            blankCommand.Add(pathArgument);
-            blankCommand.Add(sizeArgument);
-            blankCommand.Add(compatibleSizeOption);
-            blankCommand.SetAction((ParseResult ctx) =>
+            command.Add(pathArgument);
+            command.Add(sizeArgument);
+            command.Add(compatibleSizeOption);
+            command.SetAction((ParseResult ctx) =>
             {
                 var path = ctx.GetValue(pathArgument);
                 var size = ctx.GetValue(sizeArgument);
                 var compatibleSize = ctx.GetValue(compatibleSizeOption);
-                return CommandHandler.Blank(path, size, compatibleSize);
+                return handler(path, size, compatibleSize);
             });
-
-            return blankCommand;
         }
 
         private static Command CreateOptimizeCommand()

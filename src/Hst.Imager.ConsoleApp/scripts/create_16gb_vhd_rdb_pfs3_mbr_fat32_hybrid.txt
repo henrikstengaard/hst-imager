@@ -1,5 +1,5 @@
-﻿# create blank 16gb image with compatible size (cf/sd/ssd friendly)
-blank 16gb.vhd 16000000000 --compatible
+﻿# create 16gb disk image with compatible size (cf/sd/ssd friendly)
+create disk 16gb.vhd 16000000000 --compatible
 
 # initialize rigid disk block of size 12gb at sector 2
 rdb init 16gb.vhd --size 13gb --rdb-block-lo 2

@@ -4,7 +4,7 @@
 
 Console version of Hst Imager to read and write disk images to and from physical drives.
 
-This tool can be used to create new blank images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives.
+This tool can be used to create new disk images or create images of physical drives like hard disks, SSD, CF- and MicroSD-cards for backup and/or modification and then write them to physical drives.
 
 > **Warning**
 > Hst Imager has been tested extensively regarding it's raw disk access.
@@ -24,7 +24,7 @@ Hst Imager console comes with following features:
 - Write image file to physical drive.
 - Compare physical drive and image file.
 - Transfer from one image file to another. This includes converting, importing and exporting from one image file to another and between .img/.hdf and .vhd (supports reading from .rar, .zip, .gz, .xz compressed image files).
-- Create blank .img/.hdf and .vhd image file.
+- Create .img/.hdf and .vhd disk image file.
 - Optimize image file size.
 - Format physical drive or image file with Master Boot Record, Guid Partition Table or Rigid Disk Block partition table, add partitions and format them.
 - File system:
@@ -519,23 +519,26 @@ Example of transfer importing an image file to Rigid Disk Block partition 2 in 4
 hst.imager transfer 4gb.vhd\rdb\2 part2.img
 ```
 
-### Create a blank image file
+### Create a disk image file
 
-Creates a blank image file with a defined size.
+Creates a disk image file with a defined size.
 
-Example of displaying usage for creating a blank image file:
-```
-hst.imager blank
-```
+> **Note**
+> The `blank` command is obsolete and will be removed in a future release. Use `create disk` instead.
 
-Example of creating a blank 4GB vhd image file:
+Example of displaying usage for creating a disk image file:
 ```
-hst.imager blank 4gb.vhd 4gb
+hst.imager create disk
 ```
 
-Example of creating a blank 4GB img image file:
+Example of creating a 4GB vhd disk image file:
 ```
-hst.imager blank 4gb.img 4gb
+hst.imager create disk 4gb.vhd 4gb
+```
+
+Example of creating a 4GB img disk image file:
+```
+hst.imager create disk 4gb.img 4gb
 ```
 
 ### Optimize image file size

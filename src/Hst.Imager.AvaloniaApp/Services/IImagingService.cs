@@ -24,7 +24,7 @@ public interface IImagingService
     Task TransferAsync(string sourcePath, long srcStartOffset, string destinationPath, long destStartOffset,
         long size, bool byteswap, IProgress<ProgressModel> progress, CancellationToken cancellationToken);
 
-    Task BlankAsync(string path, long size, bool compatibleSize,
+    Task CreateDiskAsync(string path, long size, bool compatibleSize,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken);
 
     Task<OptimizeResult> OptimizeAsync(string path, long size, bool compact, bool examineFileSystems, bool byteswap,

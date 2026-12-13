@@ -6,7 +6,7 @@
 # physical drive with gpt fat32.
 
 # create gpt chromeos test image
-blank gpt_chromeos_test.vhd 4gb
+create disk gpt_chromeos_test.vhd 4gb
 
 # initialize gpt
 gpt init gpt_chromeos_test.vhd

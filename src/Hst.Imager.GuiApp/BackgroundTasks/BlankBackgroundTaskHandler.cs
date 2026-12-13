@@ -48,7 +48,7 @@
                 using var commandHelper = new CommandHelper(this.loggerFactory.CreateLogger<ICommandHelper>(),
                     appState.IsAdministrator, appState.Settings.SparseFiles, appState.Settings.UseCache,
                     appState.Settings.CacheType);
-                var blankCommand = new BlankCommand(loggerFactory.CreateLogger<BlankCommand>(), commandHelper, blankBackgroundTask.Path,
+                var blankCommand = new CreateDiskCommand(loggerFactory.CreateLogger<CreateDiskCommand>(), commandHelper, blankBackgroundTask.Path,
                      new Size(blankBackgroundTask.Size, Unit.Bytes), blankBackgroundTask.CompatibleSize);
 
                 var result = await blankCommand.Execute(context.Token);
