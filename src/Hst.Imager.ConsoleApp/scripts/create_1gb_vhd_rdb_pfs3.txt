@@ -1,5 +1,5 @@
-﻿# create blank 1gb image
-blank 1gb.vhd 1gb
+﻿# create 1gb disk image
+create disk 1gb.vhd 1gb
 
 # initialize rigid disk block for entire disk
 rdb init 1gb.vhd

@@ -9,15 +9,15 @@
     using Models;
     using File = System.IO.File;
 
-    public class BlankCommand : CommandBase
+    public class CreateDiskCommand : CommandBase
     {
-        private readonly ILogger<BlankCommand> logger;
+        private readonly ILogger<CreateDiskCommand> logger;
         private readonly ICommandHelper commandHelper;
         private readonly string path;
         private readonly Size size;
         private readonly bool compatibleSize;
 
-        public BlankCommand(ILogger<BlankCommand> logger, ICommandHelper commandHelper, string path, Size size, bool compatibleSize)
+        public CreateDiskCommand(ILogger<CreateDiskCommand> logger, ICommandHelper commandHelper, string path, Size size, bool compatibleSize)
         {
             this.logger = logger;
             this.commandHelper = commandHelper;
@@ -33,7 +33,7 @@
                 return new Result(new Error("Size must be in bytes"));
             }
 
-            OnInformationMessage($"Creating blank image at '{path}'");
+            OnInformationMessage($"Creating disk image at '{path}'");
             
             if (File.Exists(path))
             {

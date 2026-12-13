@@ -49,8 +49,8 @@ $hstImagerPath = GetHstImagerPath $currentDir
 # disable cache
 & $hstImagerPath settings update --use-cache false
 
-# create blank 1gb image and format rdb pds3
-& $hstImagerPath blank test-copy.vhd 1gb
+# create 1gb disk image and format rdb pds3
+& $hstImagerPath create disk test-copy.vhd 1gb
 & $hstImagerPath format test-copy.vhd rdb pds3
 
 # copy test data to image and measure elapsed time without cache
@@ -63,8 +63,8 @@ $noCacheElapsed = $endTime - $startTime
 & $hstImagerPath settings update --use-cache true
 & $hstImagerPath settings update --cache-type disk
 
-# create blank 1gb image and format rdb pds3
-& $hstImagerPath blank test-copy.vhd 1gb
+# create 1gb disk image and format rdb pds3
+& $hstImagerPath create disk test-copy.vhd 1gb
 & $hstImagerPath format test-copy.vhd rdb pds3
 
 # copy test data to image and measure elapsed time with disk cache

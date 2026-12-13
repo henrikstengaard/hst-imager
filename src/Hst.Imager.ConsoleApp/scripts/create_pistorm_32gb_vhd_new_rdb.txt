@@ -4,8 +4,8 @@
 # a pistorm rdb partition with id 0x76, which is partitioned and formatted.
 
 
-# create blank 32gb image with compatible size (cf/sd/ssd friendly)
-blank pistorm_32gb.vhd 32000000000 --compatible
+# create 32gb image with compatible size (cf/sd/ssd friendly)
+create disk pistorm_32gb.vhd 32000000000 --compatible
 
 # initialize mbr
 mbr init pistorm_32gb.vhd

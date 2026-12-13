@@ -6,7 +6,7 @@ using ReactiveUI.Reactive;
 
 namespace Hst.Imager.AvaloniaApp.ViewModels;
 
-public class BlankViewModel : ViewModelBase
+public class CreateDiskViewModel : ViewModelBase
 {
     private readonly IImagingService _imagingService;
     private readonly IDialogService _dialogService;
@@ -20,7 +20,7 @@ public class BlankViewModel : ViewModelBase
 
     public static readonly string[] SizeUnits = ["GB", "MB", "KB", "Bytes"];
 
-    public BlankViewModel(IMediaService mediaService, IImagingService imagingService, IDialogService dialogService,
+    public CreateDiskViewModel(IMediaService mediaService, IImagingService imagingService, IDialogService dialogService,
         INavigationService navigationService, ProgressViewModel progress)
     {
         _imagingService = imagingService;
@@ -42,9 +42,9 @@ public class BlankViewModel : ViewModelBase
             LoadMedia = false
         });
 
-        ResetCommand = ReactiveCommand.Create(() => _navigationService.NavigateTo("Blank"),
+        ResetCommand = ReactiveCommand.Create(() => _navigationService.NavigateTo("CreateDisk"),
             this.WhenAnyValue(x => x.Progress.IsRunning, running => !running));
-        StartBlankCommand = ReactiveCommand.CreateFromTask(StartBlankAsync,
+        StartCreateDiskCommand = ReactiveCommand.CreateFromTask(StartCreateDiskAsync,
             this.WhenAnyValue(x => x.Destination.IsSelected, x => x.Size, x => x.Progress.IsRunning,
                 (selected, size, running) => selected && size > 0 && !running));
     }
@@ -83,22 +83,22 @@ public class BlankViewModel : ViewModelBase
         set => this.RaiseAndSetIfChanged(ref _hasError, value);
     }
 
-    public ReactiveCommand<Unit, Unit> StartBlankCommand { get; }
+    public ReactiveCommand<Unit, Unit> StartCreateDiskCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetCommand { get; }
 
     private long SizeInBytes => MediaOptions.ToBytes(_size, _sizeUnit);
 
 
-    private async Task StartBlankAsync()
+    private async Task StartCreateDiskAsync()
     {
-        if (!await _dialogService.ShowConfirmDialogAsync("Blank",
-                $"Do you want to create blank image file '{Destination.Path}' with size '{Size} {SizeUnit.ToUpperInvariant()}'?"))
+        if (!await _dialogService.ShowConfirmDialogAsync("Create",
+                $"Do you want to create disk image file '{Destination.Path}' with size '{Size} {SizeUnit.ToUpperInvariant()}'?"))
             return;
 
         var path = Destination.Path!;
         var size = SizeInBytes;
         var compatibleSize = CompatibleSize;
-        await Progress.RunAsync($"Creating {Size} {SizeUnit} blank image '{path}'", (progress, token) =>
-            _imagingService.BlankAsync(path, size, compatibleSize, progress, token));
+        await Progress.RunAsync($"Creating {Size} {SizeUnit} disk image '{path}'", (progress, token) =>
+            _imagingService.CreateDiskAsync(path, size, compatibleSize, progress, token));
     }
 }

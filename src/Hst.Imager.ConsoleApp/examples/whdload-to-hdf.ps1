@@ -64,8 +64,8 @@ $usePfs3 = QuestionDialog 'Use PFS3 file system' "Do you want to use PFS3 file s
 $imagePath = Join-Path $currentPath -ChildPath ("{0}.vhd" -f ([System.IO.Path]::GetFileNameWithoutExtension($whdloadLhaPath)))
 Write-Output ("Creating image file '{0}'" -f $imagePath)
 
-# create blank image of calculated disk size
-& $hstImagerPath blank "$imagePath" $diskSize
+# create disk image of calculated disk size
+& $hstImagerPath create disk "$imagePath" $diskSize
 
 # initialize rigid disk block for entire disk
 & $hstImagerPath rdb init "$imagePath"

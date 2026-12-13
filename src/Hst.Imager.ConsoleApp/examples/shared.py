@@ -387,8 +387,8 @@ def create_image(hst_imager_path, image_path, size):
 
     print('Creating image file \'{0}\' of size {1}'.format(image_path, size))
     
-    # create blank image of size
-    run_command([hst_imager_path, 'blank', image_path, size, '--compatible'])
+    # create disk image of size
+    run_command([hst_imager_path, 'create', 'disk', image_path, size, '--compatible'])
     
     # initialize rigid disk block for entire disk
     run_command([hst_imager_path, 'rdb', 'init', image_path])

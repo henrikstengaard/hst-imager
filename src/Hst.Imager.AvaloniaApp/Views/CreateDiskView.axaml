@@ -4,11 +4,11 @@
              xmlns:views="using:Hst.Imager.AvaloniaApp.Views"
              xmlns:ia="clr-namespace:Optris.Icons.Avalonia;assembly=Optris.Icons.Avalonia"
              xmlns:controls="using:Hst.Imager.AvaloniaApp.Controls"
-             x:Class="Hst.Imager.AvaloniaApp.Views.BlankView"
-             x:DataType="vm:BlankViewModel">
+             x:Class="Hst.Imager.AvaloniaApp.Views.CreateDiskView"
+             x:DataType="vm:CreateDiskViewModel">
 
-  <controls:PageLayout Title="Blank"
-                       Description="Create a blank image file.">
+  <controls:PageLayout Title="Create"
+                       Description="Create a disk image file.">
     <StackPanel Spacing="8">
 
       <Border Background="{DynamicResource AppErrorBackgroundBrush}" CornerRadius="4" Padding="8" IsVisible="{Binding HasError}">
@@ -29,7 +29,7 @@
           <TextBlock Classes="field-label" Text="Unit" />
         </StackPanel>
         <ComboBox Grid.Row="1" Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Stretch"
-                  ItemsSource="{x:Static vm:BlankViewModel.SizeUnits}"
+                  ItemsSource="{x:Static vm:CreateDiskViewModel.SizeUnits}"
                   SelectedItem="{Binding SizeUnit}" />
       </Grid>
 
@@ -45,10 +45,10 @@
             <TextBlock Text="Reset" />
           </StackPanel>
         </Button>
-        <Button Command="{Binding StartBlankCommand}" Classes="primary">
+        <Button Command="{Binding StartCreateDiskCommand}" Classes="primary">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <ia:Icon Value="fa-plus" />
-            <TextBlock Text="Create blank image" />
+            <TextBlock Text="Create disk image" />
           </StackPanel>
         </Button>
       </StackPanel>

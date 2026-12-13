@@ -397,8 +397,14 @@ namespace Hst.Imager.ConsoleApp
 
         public static async Task Blank(string path, string size, bool compatibleSize)
         {
+            Log.Logger.Warning("The 'blank' command is obsolete and will be removed in a future release. Use 'create disk' instead.");
+            await CreateDisk(path, size, compatibleSize);
+        }
+
+        public static async Task CreateDisk(string path, string size, bool compatibleSize)
+        {
             using var commandHelper = GetCommandHelper();
-            await Execute(new BlankCommand(GetLogger<BlankCommand>(), commandHelper, path, ParseSize(size),
+            await Execute(new CreateDiskCommand(GetLogger<CreateDiskCommand>(), commandHelper, path, ParseSize(size),
                 compatibleSize));
         }
 
