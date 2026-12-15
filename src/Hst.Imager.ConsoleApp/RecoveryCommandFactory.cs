@@ -244,7 +244,7 @@ public static class RecoveryCommandFactory
         });
         command.Add(pathArgument);
         command.Add(outputPathArgument);
-        command.Add(uaeMetadataOption);
+        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
         command.Add(noOrphansOption);
         command.Add(recoveryLogOption);
 

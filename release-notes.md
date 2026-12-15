@@ -61,6 +61,7 @@ Hst Imager console:
 - Add scanning, repairing and salvaging ext2, ext3 and ext4 file systems in Master Boot Record and Guid Partition Table partitions to recovery fs commands. Scan checks superblock, group descriptors, inodes, extent trees, block maps, directories, connectivity, link counts, bitmaps and metadata checksums. Repair restores superblock and group descriptors from backups, fixes checksums, inodes, directory entries, link counts, bitmaps and free counts and connects unattached files and directories to lost+found. Journal isn't replayed, so repair isn't done, if journal needs recovery. Recovery scan and recovery repair commands also scan and repair ext2, ext3 and ext4 file systems.
 - Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
 - Fix read, write, convert, compare and rdb part move commands rarely failing after copying all data with an error, that bytes processed is not equal to size, when a progress update was delayed.
+- Add Auto UAE metadata to fs dir command, which is the new default. Auto detects and reads both UAEFSDB and UAE metafiles in local directories, using UAEFSDB, if a file has both. Amiga protection bits are shown as attributes, when UAE metadata is detected. Auto is only supported by fs dir command.
 
 ## v1.0
 

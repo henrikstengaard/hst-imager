@@ -411,6 +411,12 @@ public class UaeMetadataHelper(IAppCache appCache)
             case UaeMetadata.UaeMetafile:
                 nodes = ReadUaeMetafiles(path);
                 break;
+            case UaeMetadata.Auto:
+                nodes = await ReadUaeFsDbFile(path);
+                var uaeFsDbNormalNames = new HashSet<string>(nodes.Select(x => x.NormalName),
+                    StringComparer.OrdinalIgnoreCase);
+                nodes.AddRange(ReadUaeMetafiles(path).Where(x => !uaeFsDbNormalNames.Contains(x.NormalName)));
+                break;
             case UaeMetadata.None:
             default:
                 nodes = new List<UaeMetadataNode>();

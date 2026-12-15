@@ -39,10 +39,21 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
     public IMediaPath MediaPath { get; } = Core.PathComponents.MediaPath.GenericMediaPath;
 
     /// <summary>
-    /// Attributes mode is Amiga protection bits, when UAE metadata is used. Otherwise attributes mode is auto
+    /// True, if UAE metadata has been detected for entries created. Used by auto UAE metadata.
+    /// </summary>
+    private bool _uaeMetadataDetected;
+
+    /// <summary>
+    /// Attributes mode is Amiga protection bits, when UAE metadata is used. Auto UAE metadata only uses Amiga
+    /// protection bits, when UAE metadata has been detected for entries. Otherwise attributes mode is auto
     /// using Windows attributes or Unix file mode depending on operating system.
     /// </summary>
-    public AttributesMode AttributesMode => UaeMetadata == UaeMetadata.None ? AttributesMode.Auto : AttributesMode.Amiga;
+    public AttributesMode AttributesMode => UaeMetadata switch
+    {
+        UaeMetadata.None => AttributesMode.Auto,
+        UaeMetadata.Auto => _uaeMetadataDetected ? AttributesMode.Amiga : AttributesMode.Auto,
+        _ => AttributesMode.Amiga
+    };
 
     public VolumeEntryOrder EntryOrder => VolumeEntryOrder.RelativePath;
     public bool IsReadOnly => false;
@@ -169,6 +180,11 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
 
             if (uaeMetadataEntry != null)
             {
+                if (uaeMetadataEntry.UaeMetadataExists)
+                {
+                    _uaeMetadataDetected = true;
+                }
+
                 name = uaeMetadataEntry.UaePathComponents[^1];
 
                 if (uaeMetadataEntry.Date.HasValue)

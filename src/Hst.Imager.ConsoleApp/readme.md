@@ -158,7 +158,9 @@ Hst Imager will also automatically detect when UAE metadata files will be read a
 supports UAE metadata files.
 The type of UAE metadata files to read and write can be changed by specifying the `--uaemetadata` option with values
 `None`, `UaeFsDb` or `UaeMetafile` for file system copy and extract commands.
-File system dir and attrib commands only read and write UAE metadata for local directories, when the `--uaemetadata` option is specified.
+File system dir command reads UAE metadata for local directories using `Auto` by default, which detects and reads both
+UAEFSDB and UAE metafiles. If a file has both, UAEFSDB is used. `Auto` is only supported by file system dir command.
+File system attrib command only reads and writes UAE metadata for local directories, when the `--uaemetadata` option is specified.
 
 ## Cache
 
@@ -609,7 +611,12 @@ Example of listing of files and directories in 16GB img image file Rigid Disk Bl
 hst.imager fs dir 16gb.img\rdb\dh0\s
 ```
 
-Example of listing of files and directories in local directory "dh0" with Amiga protection bits read from UAEFSDB metadata files used by WinUAE Amiga emulator:
+Example of listing of files and directories in local directory "dh0" with Amiga names, comments and protection bits read from UAEFSDB metadata files and UAE metafiles, which are detected automatically:
+```
+hst.imager fs dir dh0
+```
+
+Example of listing of files and directories in local directory "dh0" with Amiga protection bits read only from UAEFSDB metadata files used by WinUAE Amiga emulator:
 ```
 hst.imager fs dir dh0 --uaemetadata UaeFsDb
 ```

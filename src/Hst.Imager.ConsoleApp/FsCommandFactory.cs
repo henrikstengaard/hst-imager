@@ -39,8 +39,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read for local directories. When specified, Amiga protection bits are shown as attributes unless attributes type is specified.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.None
+            Description = "Type of UAE metadata to read for local directories. Auto detects and reads both UAEFSDB and UAE metafiles. When UAE metadata is used, Amiga protection bits are shown as attributes unless attributes type is specified.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var attributesOption = new Option<AttributesMode>("--attributes", ["-a"])
@@ -135,7 +135,7 @@ public static class FsCommandFactory
         command.Add(recursiveOption);
         command.Add(skipAttributesOption);
         command.Add(quietOption);
-        command.Add(uaeMetadataOption);
+        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
         command.Add(makeDirectoryOption);
         command.Add(forceOption);
 
@@ -184,7 +184,7 @@ public static class FsCommandFactory
         });
         command.Add(sourcePathArgument);
         command.Add(destinationPathArgument);
-        command.Add(uaeMetadataOption);
+        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
         command.Add(makeDirectoryOption);
         command.Add(forceOption);
 
@@ -258,7 +258,7 @@ public static class FsCommandFactory
         command.Add(recursiveOption);
         command.Add(skipAttributesOption);
         command.Add(quietOption);
-        command.Add(uaeMetadataOption);
+        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
         command.Add(makeDirectoryOption);
         command.Add(forceOption);
 
@@ -356,7 +356,7 @@ public static class FsCommandFactory
         command.Add(attributesArgument);
         command.Add(recursiveOption);
         command.Add(attributesOption);
-        command.Add(uaeMetadataOption);
+        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
         command.Add(removeHiddenOption);
 
         return command;

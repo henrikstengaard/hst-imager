@@ -30,7 +30,7 @@ public class FsDirCommand(
     IEnumerable<IPhysicalDrive> physicalDrives,
     string path,
     bool recursive,
-    UaeMetadata uaeMetadata = UaeMetadata.None)
+    UaeMetadata uaeMetadata = UaeMetadata.Auto)
     : FsCommandBase(commandHelper, physicalDrives)
 {
     private readonly ILogger<FsDirCommand> logger = logger;

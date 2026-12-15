@@ -13,5 +13,10 @@ public enum UaeMetadata
     /// <summary>
     /// UAE metadata supported by FS-UAE emulator
     /// </summary>
-    UaeMetafile
+    UaeMetafile,
+    /// <summary>
+    /// Automatically detect and read both UAEFSDB and UAE metafile metadata. UAEFSDB is used, if a file has both.
+    /// Only supported for reading UAE metadata.
+    /// </summary>
+    Auto
 }
