@@ -9,14 +9,16 @@ public class GivenUaeMetadataOptionParser
     private static Option<UaeMetadata> GetUaeMetadataOption(ParseResult parseResult) =>
         (Option<UaeMetadata>)parseResult.CommandResult.Command.Options.First(x => x.Name == "--uaemetadata");
 
-    [Fact]
-    public void When_ParsingFsDirWithoutUaeMetadata_Then_UaeMetadataIsAuto()
+    [Theory]
+    [InlineData("fs", "dir", "dir1")]
+    [InlineData("fs", "copy", "src", "dest")]
+    public void When_ParsingCommandWithoutUaeMetadata_Then_UaeMetadataIsAuto(params string[] args)
     {
         // arrange - create root command
         var rootCommand = CommandFactory.CreateRootCommand();
 
-        // act - parse fs dir command without uae metadata
-        var parseResult = rootCommand.Parse(["fs", "dir", "dir1"]);
+        // act - parse command without uae metadata
+        var parseResult = rootCommand.Parse(args);
 
         // assert - no errors and uae metadata is auto
         Assert.Empty(parseResult.Errors);
@@ -42,7 +44,24 @@ public class GivenUaeMetadataOptionParser
     }
 
     [Theory]
-    [InlineData("fs", "copy", "src", "dest")]
+    [InlineData("Auto", UaeMetadata.Auto)]
+    [InlineData("None", UaeMetadata.None)]
+    [InlineData("UaeFsDb", UaeMetadata.UaeFsDb)]
+    [InlineData("UaeMetafile", UaeMetadata.UaeMetafile)]
+    public void When_ParsingFsCopyWithUaeMetadata_Then_UaeMetadataIsParsed(string value, UaeMetadata expected)
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse fs copy command with uae metadata
+        var parseResult = rootCommand.Parse(["fs", "copy", "src", "dest", "--uaemetadata", value]);
+
+        // assert - no errors and uae metadata is parsed
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal(expected, parseResult.GetValue(GetUaeMetadataOption(parseResult)));
+    }
+
+    [Theory]
     [InlineData("fs", "move", "src", "dest")]
     [InlineData("fs", "extract", "src.lha", "dest")]
     [InlineData("fs", "attrib", "file1.txt", "+s")]

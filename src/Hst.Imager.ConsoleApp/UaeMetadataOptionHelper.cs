@@ -18,7 +18,7 @@ public static class UaeMetadataOptionHelper
         {
             if (result.GetValueOrDefault<UaeMetadata>() == UaeMetadata.Auto)
             {
-                result.AddError($"UAE metadata '{UaeMetadata.Auto}' is only supported by fs dir command.");
+                result.AddError($"UAE metadata '{UaeMetadata.Auto}' is only supported by fs dir and fs copy commands.");
             }
         });
 

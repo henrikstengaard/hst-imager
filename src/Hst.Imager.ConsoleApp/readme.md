@@ -158,8 +158,10 @@ Hst Imager will also automatically detect when UAE metadata files will be read a
 supports UAE metadata files.
 The type of UAE metadata files to read and write can be changed by specifying the `--uaemetadata` option with values
 `None`, `UaeFsDb` or `UaeMetafile` for file system copy and extract commands.
-File system dir command reads UAE metadata for local directories using `Auto` by default, which detects and reads both
-UAEFSDB and UAE metafiles. If a file has both, UAEFSDB is used. `Auto` is only supported by file system dir command.
+File system dir and copy commands use `Auto` by default, which detects and reads both UAEFSDB and UAE metafiles in local
+directories. If a file has both, UAEFSDB is used. When copying to a local directory with `Auto`, the type of UAE metadata
+already used in each destination directory is written, UAEFSDB if none is used, and new directories use the same type as
+their parent directory. `Auto` is only supported by file system dir and copy commands.
 File system attrib command only reads and writes UAE metadata for local directories, when the `--uaemetadata` option is specified.
 
 ## Cache

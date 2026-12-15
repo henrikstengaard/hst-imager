@@ -39,6 +39,13 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
     public IMediaPath MediaPath { get; } = Core.PathComponents.MediaPath.GenericMediaPath;
 
     /// <summary>
+    /// UAE metadata type to write indexed by local directory path. Used by auto UAE metadata.
+    /// </summary>
+    private readonly Dictionary<string, UaeMetadata> _writeUaeMetadatas = new(System.OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal);
+
+    /// <summary>
     /// True, if UAE metadata has been detected for entries created. Used by auto UAE metadata.
     /// </summary>
     private bool _uaeMetadataDetected;
@@ -150,10 +157,36 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
         }
 
         var (dirPath, _) = await ResolveLocalPath(pathComponents[..^1]);
-        var normalName = await uaeMetadataHelper.GetFileName(UaeMetadata, string.IsNullOrEmpty(dirPath)
-            ? Directory.GetCurrentDirectory()
-            : dirPath, pathComponents[^1]);
+        var uaeMetadataDirPath = string.IsNullOrEmpty(dirPath) ? Directory.GetCurrentDirectory() : dirPath;
+        var normalName = await uaeMetadataHelper.GetFileName(await GetWriteUaeMetadata(uaeMetadataDirPath),
+            uaeMetadataDirPath, pathComponents[^1]);
         return Path.Combine(dirPath, normalName);
+    }
+
+    /// <summary>
+    /// Get UAE metadata type to write in local directory. Auto UAE metadata uses UAE metadata type detected in
+    /// directory or type of parent directory for directories created by volume, otherwise UAEFSDB.
+    /// </summary>
+    /// <param name="dirPath">Path to local directory to write UAE metadata in.</param>
+    /// <returns>UAE metadata type to write.</returns>
+    private async Task<UaeMetadata> GetWriteUaeMetadata(string dirPath)
+    {
+        if (UaeMetadata != UaeMetadata.Auto)
+        {
+            return UaeMetadata;
+        }
+
+        var fullDirPath = PathHelper.GetFullPath(string.IsNullOrEmpty(dirPath) ? "." : dirPath);
+        if (_writeUaeMetadatas.TryGetValue(fullDirPath, out var writeUaeMetadata))
+        {
+            return writeUaeMetadata;
+        }
+
+        var detectedUaeMetadata = await uaeMetadataHelper.DetectUaeMetadata(fullDirPath);
+        writeUaeMetadata = detectedUaeMetadata == UaeMetadata.None ? UaeMetadata.UaeFsDb : detectedUaeMetadata;
+        _writeUaeMetadatas[fullDirPath] = writeUaeMetadata;
+
+        return writeUaeMetadata;
     }
 
     private PathNotFoundError CreatePathNotFoundError(string[] pathComponents)
@@ -318,8 +351,16 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
                 $"Create directory path '{localPath}' failed. Path already exists as a file!"));
         }
 
+        // created directory uses same uae metadata type as its parent directory, when auto uae metadata is used
+        var writeUaeMetadata = await GetWriteUaeMetadata(Path.GetDirectoryName(PathHelper.GetFullPath(localPath)));
+
         Directory.CreateDirectory(localPath);
         _createdLocalPaths[GetKey(pathComponents)] = localPath;
+
+        if (UaeMetadata == UaeMetadata.Auto)
+        {
+            _writeUaeMetadatas[PathHelper.GetFullPath(localPath)] = writeUaeMetadata;
+        }
 
         return new Result();
     }
@@ -402,17 +443,19 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
 
         var amigaName = pathComponents[^1];
         var normalName = Path.GetFileName(localPath);
+        var dirPath = Path.GetDirectoryName(localPath);
+        var uaeMetadataDirPath = string.IsNullOrEmpty(dirPath) ? "." : dirPath;
+        var uaeMetadata = await GetWriteUaeMetadata(uaeMetadataDirPath);
 
         var writeUaeMetadata = UaeMetadataHelper.RequiresUaeMetadataProperties(protectionBits, comment) ||
-                               UaeMetadataHelper.RequiresUaeMetadataFileName(UaeMetadata, amigaName);
+                               UaeMetadataHelper.RequiresUaeMetadataFileName(uaeMetadata, amigaName);
 
         if (!writeUaeMetadata)
         {
             return new Result();
         }
 
-        var dirPath = Path.GetDirectoryName(localPath);
-        await UaeMetadataHelper.WriteUaeMetadata(UaeMetadata, string.IsNullOrEmpty(dirPath) ? "." : dirPath,
+        await UaeMetadataHelper.WriteUaeMetadata(uaeMetadata, uaeMetadataDirPath,
             amigaName, normalName, protectionBits, entry.Date ?? DateTime.Now, comment);
 
         return new Result();
@@ -461,7 +504,8 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
                     ? File.GetLastWriteTime(localPath)
                     : Directory.GetLastWriteTime(localPath));
 
-                await UaeMetadataHelper.WriteUaeMetadata(UaeMetadata, dirPath, amigaName, normalName,
+                await UaeMetadataHelper.WriteUaeMetadata(await GetWriteUaeMetadata(dirPath), dirPath, amigaName,
+                    normalName,
                     ProtectionBitsConverter.ToProtectionValue((ProtectionBits)protectionBits), date,
                     uaeMetadataEntry?.Comment);
 
@@ -544,14 +588,16 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
 
         var destAmigaName = destPathComponents[^1];
         var destNormalName = Path.GetFileName(destPath);
+        var destDirPath = Path.GetDirectoryName(destPath) ?? string.Empty;
+        var destUaeMetadata = await GetWriteUaeMetadata(destDirPath);
 
-        var requiresUaeMetadata = UaeMetadata != UaeMetadata.None &&
-                                  (UaeMetadataHelper.RequiresUaeMetadataFileName(UaeMetadata, destAmigaName) ||
+        var requiresUaeMetadata = destUaeMetadata != UaeMetadata.None &&
+                                  (UaeMetadataHelper.RequiresUaeMetadataFileName(destUaeMetadata, destAmigaName) ||
                                    UaeMetadataHelper.RequiresUaeMetadataProperties(protectionBits, comment));
 
         if (requiresUaeMetadata)
         {
-            await UaeMetadataHelper.WriteUaeMetadata(UaeMetadata, Path.GetDirectoryName(destPath) ?? string.Empty,
+            await UaeMetadataHelper.WriteUaeMetadata(destUaeMetadata, destDirPath,
                 destAmigaName, destNormalName, protectionBits, date ?? DateTime.Now, comment);
         }
 

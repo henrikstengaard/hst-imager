@@ -100,8 +100,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read and write.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
+            Description = "Type of UAE metadata to read and write. Auto reads both UAEFSDB and UAE metafiles and writes the type already used in each local destination directory or UAEFSDB, if none is used.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var makeDirectoryOption = new Option<bool>("--makedir", ["-md"])
@@ -135,7 +135,7 @@ public static class FsCommandFactory
         command.Add(recursiveOption);
         command.Add(skipAttributesOption);
         command.Add(quietOption);
-        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
+        command.Add(uaeMetadataOption);
         command.Add(makeDirectoryOption);
         command.Add(forceOption);
 

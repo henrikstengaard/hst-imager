@@ -16,7 +16,7 @@ public enum UaeMetadata
     UaeMetafile,
     /// <summary>
     /// Automatically detect and read both UAEFSDB and UAE metafile metadata. UAEFSDB is used, if a file has both.
-    /// Only supported for reading UAE metadata.
+    /// Writes UAE metadata type already used in local directory or UAEFSDB, if none is used.
     /// </summary>
     Auto
 }
