@@ -56,7 +56,7 @@ public class MainWindowViewModel : ViewModelBase
         new("Info", "Info", "fa-info"),
         new("Transfer", "Transfer", "fa-exchange-alt"),
         new("Compare", "Compare", "fa-check"),
-        new("Create", "CreateDisk", "fa-plus"),
+        new("CreateDisk", "Create", "fa-plus"),
         new("Optimize", "Optimize", "fa-compress"),
         new("Format", "Format", "fa-broom"),
         new("Partition", "Partition", "fa-table-columns"),
