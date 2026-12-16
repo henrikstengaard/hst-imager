@@ -24,7 +24,7 @@ public class FsSalvageCommand(
     IEnumerable<IPhysicalDrive> physicalDrives,
     string path,
     string outputPath,
-    UaeMetadata uaeMetadata = UaeMetadata.UaeFsDb,
+    UaeMetadata uaeMetadata = UaeMetadata.Auto,
     bool salvageOrphans = true,
     string logPath = null)
     : FileSystemRecoveryCommandBase(logger, commandHelper, physicalDrives, path, logPath)
@@ -61,7 +61,33 @@ public class FsSalvageCommand(
     }
 
     private const string UaeMetadataRequiredMessage =
-        "Salvage requires UAE metadata to preserve Amiga names, protection bits and comments. Use UaeFsDb or UaeMetafile";
+        "Salvage requires UAE metadata to preserve Amiga names, protection bits and comments. Use Auto, UaeFsDb or UaeMetafile";
+
+    /// <summary>
+    /// Resolve UAE metadata type to write salvaged directories and files with. Auto uses UAE metadata type
+    /// already used in output directory or UAEFSDB, if none is used.
+    /// </summary>
+    /// <param name="fullOutputPath">Full path to output directory.</param>
+    /// <returns>UAE metadata type to write.</returns>
+    private async Task<SalvageUaeMetadata> ResolveSalvageUaeMetadata(string fullOutputPath)
+    {
+        var resolvedUaeMetadata = uaeMetadata;
+        if (resolvedUaeMetadata == UaeMetadata.Auto)
+        {
+            using var appCache = new Caching.MemoryAppCache();
+            resolvedUaeMetadata = await new UaeMetadataHelper(appCache).DetectUaeMetadata(fullOutputPath);
+            if (resolvedUaeMetadata == UaeMetadata.None)
+            {
+                resolvedUaeMetadata = UaeMetadata.UaeFsDb;
+            }
+
+            OnDebugMessage($"Auto UAE metadata resolved to '{resolvedUaeMetadata}' for output directory '{fullOutputPath}'");
+        }
+
+        return resolvedUaeMetadata == UaeMetadata.UaeMetafile
+            ? SalvageUaeMetadata.UaeMetafile
+            : SalvageUaeMetadata.UaeFsDb;
+    }
 
     /// <summary>
     /// Path is a master boot record or guid partition table partition, e.g. "disk.img\mbr\1".
@@ -97,9 +123,7 @@ public class FsSalvageCommand(
         OnInformationMessage($"Salvaging directories and files from '{Path}' to '{fullOutputPath}'");
 
         ISalvageTarget directoryTarget = adapter.UsesUaeMetadata
-            ? new DirectorySalvageTarget(fullOutputPath, uaeMetadata == UaeMetadata.UaeMetafile
-                ? SalvageUaeMetadata.UaeMetafile
-                : SalvageUaeMetadata.UaeFsDb)
+            ? new DirectorySalvageTarget(fullOutputPath, await ResolveSalvageUaeMetadata(fullOutputPath))
             : new PlainDirectorySalvageTarget(fullOutputPath);
         var target = new LoggingSalvageTarget(directoryTarget, adapter.UsesUaeMetadata, OnDebugMessage,
             bytes => ReportProgress(bytes, 0));

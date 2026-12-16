@@ -223,6 +223,41 @@ public class GivenFsRecoveryCommand : RecoveryTestBase
         Assert.Contains("salvaged comment", log);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_SalvagingPfs3FileSystemWithAutoUaeMetadata_Then_UaeMetadataTypeInOutputDirectoryIsUsed(
+        bool outputHasUaeMetafiles)
+    {
+        // arrange - create pfs3 formatted rdb disk with directories and files
+        var mediaPath = $"rdb_{Guid.NewGuid()}.vhd";
+        var outputPath = AddCleanupPath($"salvage_{Guid.NewGuid()}");
+        var testCommandHelper = new TestCommandHelper();
+        await TestHelper.CreatePfs3FormattedDisk(testCommandHelper, mediaPath);
+        await CreatePfs3Content(testCommandHelper, mediaPath);
+
+        // arrange - create output directory with existing file using uae metafile
+        if (outputHasUaeMetafiles)
+        {
+            Directory.CreateDirectory(outputPath);
+            await File.WriteAllTextAsync(Path.Combine(outputPath, "existing.txt"), "existing");
+            await UaeMetadataHelper.WriteUaeMetafile(outputPath, "existing.txt", 0, DateTime.Now, "existing");
+        }
+
+        // act - salvage file system with auto uae metadata
+        var (result, _) = await Execute(new FsSalvageCommand(new NullLogger<FsSalvageCommand>(),
+            testCommandHelper, [], Path.Combine(mediaPath, "rdb", "dh0"), outputPath, UaeMetadata.Auto, true,
+            LogPath));
+
+        // assert - directories and files are salvaged
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.True(File.Exists(Path.Combine(outputPath, "file1.txt")));
+
+        // assert - uae metafile is written, if output directory has uae metafiles, otherwise uaefsdb is written
+        Assert.Equal(outputHasUaeMetafiles, File.Exists(Path.Combine(outputPath, "file1.txt.uaem")));
+        Assert.Equal(!outputHasUaeMetafiles, File.Exists(Path.Combine(outputPath, "_UAEFSDB.___")));
+    }
+
     [Fact]
     public async Task When_SalvagingFastFileSystemInAdf_Then_DirectoriesAndFilesAreSalvaged()
     {

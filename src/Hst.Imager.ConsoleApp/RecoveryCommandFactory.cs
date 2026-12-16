@@ -226,8 +226,8 @@ public static class RecoveryCommandFactory
         };
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to write for Amiga names, protection bits and comments. Not used for FAT32, NTFS, exFAT and ext2/3/4 file systems.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
+            Description = "Type of UAE metadata to write for Amiga names, protection bits and comments. Auto writes the type already used in output directory or UAEFSDB, if none is used. Not used for FAT32, NTFS, exFAT and ext2/3/4 file systems.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
         var noOrphansOption = new Option<bool>("--no-orphans", ["-no"])
         {
@@ -244,7 +244,7 @@ public static class RecoveryCommandFactory
         });
         command.Add(pathArgument);
         command.Add(outputPathArgument);
-        command.Add(UaeMetadataOptionHelper.RejectAuto(uaeMetadataOption));
+        command.Add(uaeMetadataOption);
         command.Add(noOrphansOption);
         command.Add(recoveryLogOption);
 

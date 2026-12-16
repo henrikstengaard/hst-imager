@@ -134,6 +134,7 @@ public class RecoveryViewModel : ViewModelBase
 
         UaeMetadataOptions =
         [
+            new UaeMetadataOption { Title = "Auto (use type in output directory, otherwise UAEFSDB)", Value = UaeMetadata.Auto },
             new UaeMetadataOption { Title = "UAEFSDB (WinUAE, FS-UAE, Amiberry)", Value = UaeMetadata.UaeFsDb },
             new UaeMetadataOption { Title = "UAE metafile (FS-UAE)", Value = UaeMetadata.UaeMetafile }
         ];

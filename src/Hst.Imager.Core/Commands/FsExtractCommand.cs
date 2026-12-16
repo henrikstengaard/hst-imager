@@ -25,7 +25,7 @@ public class FsExtractCommand(
     bool quiet,
     bool makeDirectory = false,
     bool forceOverwrite = false,
-    UaeMetadata uaeMetadata = UaeMetadata.UaeFsDb)
+    UaeMetadata uaeMetadata = UaeMetadata.Auto)
     : FsCommandBase(commandHelper, physicalDrives)
 {
     private readonly ILogger<FsExtractCommand> logger = logger;

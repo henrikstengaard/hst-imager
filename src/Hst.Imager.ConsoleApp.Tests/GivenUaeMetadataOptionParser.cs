@@ -64,9 +64,40 @@ public class GivenUaeMetadataOptionParser
     [Theory]
     [InlineData("fs", "move", "src", "dest")]
     [InlineData("fs", "extract", "src.lha", "dest")]
+    [InlineData("recovery", "fs", "salvage", "disk.img", "salvaged")]
+    public void When_ParsingWriteCommandWithoutUaeMetadata_Then_UaeMetadataIsAuto(params string[] args)
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse command without uae metadata
+        var parseResult = rootCommand.Parse(args);
+
+        // assert - no errors and uae metadata is auto
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal(UaeMetadata.Auto, parseResult.GetValue(GetUaeMetadataOption(parseResult)));
+    }
+
+    [Fact]
+    public void When_ParsingFsAttribWithoutUaeMetadata_Then_UaeMetadataIsNone()
+    {
+        // arrange - create root command
+        var rootCommand = CommandFactory.CreateRootCommand();
+
+        // act - parse fs attrib command without uae metadata
+        var parseResult = rootCommand.Parse(["fs", "attrib", "file1.txt", "+s"]);
+
+        // assert - no errors and uae metadata is none
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal(UaeMetadata.None, parseResult.GetValue(GetUaeMetadataOption(parseResult)));
+    }
+
+    [Theory]
+    [InlineData("fs", "move", "src", "dest")]
+    [InlineData("fs", "extract", "src.lha", "dest")]
     [InlineData("fs", "attrib", "file1.txt", "+s")]
     [InlineData("recovery", "fs", "salvage", "disk.img", "salvaged")]
-    public void When_ParsingWriteCommandWithAutoUaeMetadata_Then_ErrorIsReturned(params string[] args)
+    public void When_ParsingWriteCommandWithAutoUaeMetadata_Then_UaeMetadataIsAuto(params string[] args)
     {
         // arrange - create root command
         var rootCommand = CommandFactory.CreateRootCommand();
@@ -74,7 +105,8 @@ public class GivenUaeMetadataOptionParser
         // act - parse command with auto uae metadata
         var parseResult = rootCommand.Parse([..args, "--uaemetadata", "Auto"]);
 
-        // assert - error is returned for auto uae metadata
-        Assert.Contains(parseResult.Errors, x => x.Message.Contains("Auto"));
+        // assert - no errors and uae metadata is auto
+        Assert.Empty(parseResult.Errors);
+        Assert.Equal(UaeMetadata.Auto, parseResult.GetValue(GetUaeMetadataOption(parseResult)));
     }
 }

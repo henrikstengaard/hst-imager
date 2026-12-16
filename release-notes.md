@@ -27,6 +27,7 @@ Hst Imager Gui:
 - Add scanning, repairing and salvaging exFAT file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Lost clusters are freed by repair and exFAT file systems with two file allocation tables (TexFAT) can only be scanned and salvaged. Full scan and full repair of a disk also scans and repairs exFAT file systems. exFAT file systems are salvaged as plain directories and files with long names.
 - Add scanning, repairing and salvaging ext2, ext3 and ext4 file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Repair isn't done, if journal needs recovery, and blocks used by more than one inode are reported, but not repaired. Full scan and full repair of a disk also scans and repairs ext2, ext3 and ext4 file systems. ext2, ext3 and ext4 file systems are salvaged as plain directories and files.
 - Rename blank page to create page.
+- Add Auto UAE metadata to salvage in recovery page, which is the new default, using the type already used in the output directory or UAEFSDB, if none is used.
 
 Hst Imager console:
 - Add create disk command to create a disk image file, which replaces blank command. Blank command is obsolete, logs a warning and will be removed in a future release.
@@ -62,7 +63,9 @@ Hst Imager console:
 - Fix fs copy, move, delete and other fs commands not updating free cluster count in FAT32 file system info sector, which made fsck.vfat report free cluster summary wrong.
 - Fix read, write, convert, compare and rdb part move commands rarely failing after copying all data with an error, that bytes processed is not equal to size, when a progress update was delayed.
 - Add Auto UAE metadata to fs dir command, which is the new default. Auto detects and reads both UAEFSDB and UAE metafiles in local directories, using UAEFSDB, if a file has both. Amiga protection bits are shown as attributes, when UAE metadata is detected.
-- Add Auto UAE metadata to fs copy command, which is the new default. Auto reads both UAEFSDB and UAE metafiles from local directories and writes the type already used in each local destination directory, UAEFSDB if none is used. New directories use the same type as their parent directory. Auto is only supported by fs dir and fs copy commands.
+- Add Auto UAE metadata to fs copy command, which is the new default. Auto reads both UAEFSDB and UAE metafiles from local directories and writes the type already used in each local destination directory, UAEFSDB if none is used. New directories use the same type as their parent directory.
+- Add Auto UAE metadata to fs move, fs extract and recovery fs salvage commands, which is the new default. Move and extract write the type already used in each local destination directory, UAEFSDB if none is used. Salvage writes the type already used in the output directory, UAEFSDB if none is used.
+- Add Auto UAE metadata to fs attrib command setting Amiga protection bits, if local directory already has UAE metadata, and writing the type already used. Default for fs attrib is still None.
 
 ## v1.0
 

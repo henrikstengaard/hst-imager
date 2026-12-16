@@ -164,6 +164,27 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
     }
 
     /// <summary>
+    /// Detect UAE metadata in local directory, when auto UAE metadata is used. Attributes mode is Amiga protection
+    /// bits, if UAE metadata is detected.
+    /// </summary>
+    /// <param name="dirPathComponents">Path components of directory to detect UAE metadata in.</param>
+    public async Task DetectUaeMetadata(string[] dirPathComponents)
+    {
+        if (UaeMetadata != UaeMetadata.Auto || _uaeMetadataDetected)
+        {
+            return;
+        }
+
+        var (localPath, _) = await ResolveLocalPath(dirPathComponents);
+        var dirPath = string.IsNullOrEmpty(localPath) ? Directory.GetCurrentDirectory() : localPath;
+
+        if (await uaeMetadataHelper.DetectUaeMetadata(dirPath) != UaeMetadata.None)
+        {
+            _uaeMetadataDetected = true;
+        }
+    }
+
+    /// <summary>
     /// Get UAE metadata type to write in local directory. Auto UAE metadata uses UAE metadata type detected in
     /// directory or type of parent directory for directories created by volume, otherwise UAEFSDB.
     /// </summary>
