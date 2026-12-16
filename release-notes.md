@@ -1,6 +1,6 @@
 # Release notes
 
-## v2.0
+## v2.1
 
 Hst Imager Gui:
 - Add compact and examine file systems options to optimize page.
