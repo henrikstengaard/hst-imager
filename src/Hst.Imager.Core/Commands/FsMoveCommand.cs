@@ -21,7 +21,7 @@ public class FsMoveCommand(
     string fromPath,
     string toPath,
     bool forceOverwrite = false,
-    UaeMetadata uaeMetadata = UaeMetadata.UaeFsDb,
+    UaeMetadata uaeMetadata = UaeMetadata.Auto,
     bool makeDirectory = false)
     : FsCommandBase(commandHelper, physicalDrives)
 {

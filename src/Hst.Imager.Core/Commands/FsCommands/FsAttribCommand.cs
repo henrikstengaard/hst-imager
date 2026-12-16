@@ -53,6 +53,13 @@ public class FsAttribCommand(
 
         var walker = walkerResult.Value;
 
+        // detect uae metadata in local directory, so attributes mode resolves to amiga protection bits,
+        // when auto uae metadata is used and directory has uae metadata
+        if (volume is LocalDirectoryVolume localDirectoryVolume)
+        {
+            await localDirectoryVolume.DetectUaeMetadata(walker.DirPathComponents);
+        }
+
         var mode = AttributesChange.ResolveMode(attributesMode, volume.AttributesMode);
         var attributesChangeResult = AttributesChange.Parse(mode, attributes);
         if (attributesChangeResult.IsFaulted)

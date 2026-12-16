@@ -124,7 +124,7 @@ public class GivenRecoveryCommandParser
     }
 
     [Fact]
-    public void When_ParsingFsSalvageWithDefaults_Then_UaeFsDbIsUsed()
+    public void When_ParsingFsSalvageWithDefaults_Then_AutoIsUsed()
     {
         // arrange - create root command
         var rootCommand = CommandFactory.CreateRootCommand();
@@ -132,10 +132,10 @@ public class GivenRecoveryCommandParser
         // act - parse recovery fs salvage command
         var parseResult = rootCommand.Parse(["recovery", "fs", "salvage", "disk.img\\rdb\\dh0", "salvaged"]);
 
-        // assert - no errors, output path is parsed and uae metadata defaults to uaefsdb
+        // assert - no errors, output path is parsed and uae metadata defaults to auto
         Assert.Empty(parseResult.Errors);
         Assert.Equal("salvaged", GetArgument(parseResult, "OutputPath"));
-        Assert.Equal(UaeMetadata.UaeFsDb, GetOption<UaeMetadata>(parseResult, "--uaemetadata"));
+        Assert.Equal(UaeMetadata.Auto, GetOption<UaeMetadata>(parseResult, "--uaemetadata"));
         Assert.False(GetOption<bool>(parseResult, "--no-orphans"));
     }
 

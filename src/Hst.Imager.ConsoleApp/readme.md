@@ -153,12 +153,17 @@ Hst Imager Console supports UAE metadata when copying files between local direct
 when extracting .zip, .lha and .lzx with special characters in filenames, comments and Amiga protection bits.
 
 Hst Imager Console supports both UAEFSDB metadata file used by WinUAE and UAE metafiles used by FS-UAE.
-By default Hst Imager Console will use UAEFSDB metadata files as these are supported by both WinUAE and FS-UAE Amiga emulators.
 Hst Imager will also automatically detect when UAE metadata files will be read and written by checking if source or destination
 supports UAE metadata files.
 The type of UAE metadata files to read and write can be changed by specifying the `--uaemetadata` option with values
-`None`, `UaeFsDb` or `UaeMetafile` for file system copy and extract commands.
-File system dir and attrib commands only read and write UAE metadata for local directories, when the `--uaemetadata` option is specified.
+`Auto`, `None`, `UaeFsDb` or `UaeMetafile`.
+File system dir, copy, move and extract commands and recovery fs salvage command use `Auto` by default, which detects and
+reads both UAEFSDB and UAE metafiles in local directories. If a file has both, UAEFSDB is used. When writing to a local
+directory with `Auto`, the type of UAE metadata already used in each destination directory is written, UAEFSDB if none is
+used, as UAEFSDB is supported by both WinUAE and FS-UAE Amiga emulators. New directories use the same type as their parent
+directory and recovery fs salvage uses the type already used in the output directory.
+File system attrib command only reads and writes UAE metadata for local directories, when the `--uaemetadata` option is specified.
+With `Auto`, attrib sets Amiga protection bits, if the directory already has UAE metadata, and writes the type already used.
 
 ## Cache
 
@@ -609,7 +614,12 @@ Example of listing of files and directories in 16GB img image file Rigid Disk Bl
 hst.imager fs dir 16gb.img\rdb\dh0\s
 ```
 
-Example of listing of files and directories in local directory "dh0" with Amiga protection bits read from UAEFSDB metadata files used by WinUAE Amiga emulator:
+Example of listing of files and directories in local directory "dh0" with Amiga names, comments and protection bits read from UAEFSDB metadata files and UAE metafiles, which are detected automatically:
+```
+hst.imager fs dir dh0
+```
+
+Example of listing of files and directories in local directory "dh0" with Amiga protection bits read only from UAEFSDB metadata files used by WinUAE Amiga emulator:
 ```
 hst.imager fs dir dh0 --uaemetadata UaeFsDb
 ```

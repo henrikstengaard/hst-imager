@@ -18,14 +18,14 @@ public class UaeMetadataHelper(IAppCache appCache)
 {
     private static readonly bool IsWindowsOperatingSystem = OperatingSystem.IsWindows();
 
-    private static string GetNodesListCacheKey(string path) => 
-        string.Concat("NODES-LIST:", path);
+    private static string GetNodesListCacheKey(UaeMetadata uaeMetadata, string path) => 
+        string.Concat("NODES-LIST:", uaeMetadata, ":", path);
 
-    private static string GetNodesIndexedByAmigaNameCacheKey(string path) => 
-        string.Concat("NODES-INDEXED-AMIGA-NAME:", path);
+    private static string GetNodesIndexedByAmigaNameCacheKey(UaeMetadata uaeMetadata, string path) => 
+        string.Concat("NODES-INDEXED-AMIGA-NAME:", uaeMetadata, ":", path);
 
-    private static string GetNodesIndexedByNormalNameCacheKey(string path) => 
-        string.Concat("NODES-INDEXED-NORMAL-NAME:", path);
+    private static string GetNodesIndexedByNormalNameCacheKey(UaeMetadata uaeMetadata, string path) => 
+        string.Concat("NODES-INDEXED-NORMAL-NAME:", uaeMetadata, ":", path);
     
     private static string GetUaeMetadataAmigaNameEntryCacheKey(string path) => 
         string.Concat("AMIGA-NAME-ENTRY:", path);
@@ -319,7 +319,7 @@ public class UaeMetadataHelper(IAppCache appCache)
     public async Task<Dictionary<string, UaeMetadataNode>> GetUaeMetadataNodesIndexedByAmigaName(
         UaeMetadata uaeMetadata, string path)
     {
-        var cacheKey = GetNodesIndexedByAmigaNameCacheKey(path);
+        var cacheKey = GetNodesIndexedByAmigaNameCacheKey(uaeMetadata, path);
 
         Dictionary<string, UaeMetadataNode> nodesIndexedByAmigaName;
         if (appCache.Contains(cacheKey))
@@ -353,7 +353,7 @@ public class UaeMetadataHelper(IAppCache appCache)
     public async Task<Dictionary<string, UaeMetadataNode>> GetUaeMetadataNodesIndexedByNormalName(
         UaeMetadata uaeMetadata, string path)
     {
-        var cacheKey = GetNodesIndexedByNormalNameCacheKey(path);
+        var cacheKey = GetNodesIndexedByNormalNameCacheKey(uaeMetadata, path);
 
         Dictionary<string, UaeMetadataNode> nodesIndexedByNormalName;
         if (appCache.Contains(cacheKey))
@@ -391,7 +391,7 @@ public class UaeMetadataHelper(IAppCache appCache)
             return new List<UaeMetadataNode>();
         }
         
-        var cacheKey = GetNodesListCacheKey(path);
+        var cacheKey = GetNodesListCacheKey(uaeMetadata, path);
 
         List<UaeMetadataNode> nodes;
         if (appCache.Contains(cacheKey))
@@ -411,6 +411,12 @@ public class UaeMetadataHelper(IAppCache appCache)
             case UaeMetadata.UaeMetafile:
                 nodes = ReadUaeMetafiles(path);
                 break;
+            case UaeMetadata.Auto:
+                nodes = await ReadUaeFsDbFile(path);
+                var uaeFsDbNormalNames = new HashSet<string>(nodes.Select(x => x.NormalName),
+                    StringComparer.OrdinalIgnoreCase);
+                nodes.AddRange(ReadUaeMetafiles(path).Where(x => !uaeFsDbNormalNames.Contains(x.NormalName)));
+                break;
             case UaeMetadata.None:
             default:
                 nodes = new List<UaeMetadataNode>();
@@ -420,6 +426,31 @@ public class UaeMetadataHelper(IAppCache appCache)
         appCache.Add(cacheKey, nodes);
 
         return nodes;
+    }
+
+    /// <summary>
+    /// Detect type of UAE metadata used in directory. UAEFSDB is detected before UAE metafiles,
+    /// if directory has both.
+    /// </summary>
+    /// <param name="path">Directory path.</param>
+    /// <returns>UAE metadata type detected in directory. None, if directory has no UAE metadata.</returns>
+    public async Task<UaeMetadata> DetectUaeMetadata(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return UaeMetadata.None;
+        }
+
+        if (File.Exists(Path.Combine(path, Amiga.DataTypes.UaeFsDbs.Constants.UaeFsDbFileName)) ||
+            (await ReadUaeMetadataNodes(UaeMetadata.UaeFsDb, path)).Count > 0)
+        {
+            return UaeMetadata.UaeFsDb;
+        }
+
+        return Directory.EnumerateFiles(path, $"*{Amiga.DataTypes.UaeMetafiles.Constants.UaeMetafileExtension}",
+            SearchOption.TopDirectoryOnly).Any()
+            ? UaeMetadata.UaeMetafile
+            : UaeMetadata.None;
     }
 
     /// <summary>

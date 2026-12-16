@@ -39,8 +39,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read for local directories. When specified, Amiga protection bits are shown as attributes unless attributes type is specified.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.None
+            Description = "Type of UAE metadata to read for local directories. Auto detects and reads both UAEFSDB and UAE metafiles. When UAE metadata is used, Amiga protection bits are shown as attributes unless attributes type is specified.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var attributesOption = new Option<AttributesMode>("--attributes", ["-a"])
@@ -100,8 +100,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read and write.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
+            Description = "Type of UAE metadata to read and write. Auto reads both UAEFSDB and UAE metafiles and writes the type already used in each local destination directory or UAEFSDB, if none is used.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var makeDirectoryOption = new Option<bool>("--makedir", ["-md"])
@@ -156,8 +156,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", "-uae")
         {
-            Description = "Type of UAE metadata to read and write.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
+            Description = "Type of UAE metadata to read and write. Auto reads both UAEFSDB and UAE metafiles and writes the type already used in each local destination directory or UAEFSDB, if none is used.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var makeDirectoryOption = new Option<bool>("--makedir", ["-md"])
@@ -223,8 +223,8 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read and write.",
-            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.UaeFsDb
+            Description = "Type of UAE metadata to read and write. Auto reads both UAEFSDB and UAE metafiles and writes the type already used in each local destination directory or UAEFSDB, if none is used.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
         };
 
         var makeDirectoryOption = new Option<bool>("--makedir", ["-md"])
@@ -329,7 +329,7 @@ public static class FsCommandFactory
 
         var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
         {
-            Description = "Type of UAE metadata to read and write Amiga protection bits for local directories and files. When specified, Amiga protection bits are set unless attributes type is specified.",
+            Description = "Type of UAE metadata to read and write Amiga protection bits for local directories and files. When specified, Amiga protection bits are set unless attributes type is specified. Auto sets Amiga protection bits, if directory already has UAE metadata, and writes the type already used in directory.",
             DefaultValueFactory = (ArgumentResult _) => UaeMetadata.None
         };
 
