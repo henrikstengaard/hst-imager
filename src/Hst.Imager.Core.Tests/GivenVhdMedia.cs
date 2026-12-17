@@ -102,4 +102,41 @@ public class GivenVhdMedia
         // assert - 254 sectors found in ascending order
         Assert.Equal(254, sectorsInAscendingOrder);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task When_OpeningVhdWhileItIsOpenForReadingByAnotherHandle_Then_MediaIsOpened(bool writable)
+    {
+        // arrange - create 10mb vhd file
+        var path = $"{Guid.NewGuid()}.vhd";
+        try
+        {
+            using (var testCommandHelper = new TestCommandHelper())
+            {
+                var createResult = await testCommandHelper.GetWritableFileMedia(path, size: 10.MB(), create: true);
+                Assert.True(createResult.IsSuccess, createResult.Error?.Message);
+                createResult.Value.Dispose();
+            }
+
+            // arrange - vhd opened for reading by another handle like antivirus scanning it
+            await using var otherStream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+
+            // act - open vhd as readable or writable media
+            using var commandHelper = new TestCommandHelper();
+            var mediaResult = writable
+                ? await commandHelper.GetWritableFileMedia(path)
+                : await commandHelper.GetReadableFileMedia(path);
+
+            // assert - vhd media is opened
+            Assert.True(mediaResult.IsSuccess, mediaResult.Error?.Message);
+            using var media = mediaResult.Value;
+            Assert.Equal(Models.Media.MediaType.Vhd, media.Type);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

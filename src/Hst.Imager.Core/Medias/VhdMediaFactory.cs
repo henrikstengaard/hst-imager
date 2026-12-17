@@ -43,7 +43,9 @@ namespace Hst.Imager.Core.Medias
 
             try
             {
-                fileStream = File.Open(path, FileMode.Open, writeable ? FileAccess.ReadWrite : FileAccess.Read);
+                // shared for reading, so vhd can be opened while other processes like antivirus read it
+                fileStream = File.Open(path, FileMode.Open, writeable ? FileAccess.ReadWrite : FileAccess.Read,
+                    FileShare.Read);
                 vhdDisk = new Disk(fileStream, Ownership.Dispose);
             }
             catch (Exception e)
