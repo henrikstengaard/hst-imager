@@ -1,4 +1,4 @@
-﻿namespace Hst.Imager.Core.Commands
+﻿namespace Hst.Imager.Core.Commands.MbrCommands
 {
     using System;
     using System.Collections.Generic;

@@ -1,7 +1,7 @@
 ﻿using System;
 using Hst.Imager.Core.Helpers;
 
-namespace Hst.Imager.Core.Commands
+namespace Hst.Imager.Core.Commands.MbrCommands
 {
     using System.Collections.Generic;
     using System.Linq;

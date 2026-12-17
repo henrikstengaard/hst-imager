@@ -3,6 +3,7 @@ using System;
 using System.Threading.Tasks;
 using Xunit;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.FsCommands;
 using System.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Generic;

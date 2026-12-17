@@ -7,6 +7,7 @@ using DiscUtils.Fat;
 using DiscUtils.Partitions;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.MbrCommands;
 using Hst.Imager.Core.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

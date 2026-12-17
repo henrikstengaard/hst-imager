@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Amiga.FileSystems;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.FsCommands;
 using Hst.Imager.Core.UaeMetadatas;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

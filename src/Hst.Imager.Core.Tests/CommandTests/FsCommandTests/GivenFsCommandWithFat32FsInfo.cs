@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.FsCommands;
 using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Tests.CommandTests.PartitionCommandTests;

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Amiga.FileSystems.FastFileSystem;
 using Commands;
+using Commands.FsCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using Directory = System.IO.Directory;

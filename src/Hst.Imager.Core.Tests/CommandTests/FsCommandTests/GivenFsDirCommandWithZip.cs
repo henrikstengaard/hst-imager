@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.FsCommands;
 using Hst.Imager.Core.Models.FileSystems;
 using Hst.Imager.Core.PathComponents;
 using Microsoft.Extensions.Logging.Abstractions;

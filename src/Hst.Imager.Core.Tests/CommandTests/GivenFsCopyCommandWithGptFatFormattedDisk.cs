@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Commands;
+using Commands.FsCommands;
 using Hst.Core.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

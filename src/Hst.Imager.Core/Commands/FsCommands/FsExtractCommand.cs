@@ -1,12 +1,11 @@
 ﻿using Hst.Imager.Core.Caching;
+using Hst.Imager.Core.MagicBytes;
 using Hst.Imager.Core.Volumes;
 
-namespace Hst.Imager.Core.Commands;
+namespace Hst.Imager.Core.Commands.FsCommands;
 
-using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Extensions;
@@ -15,8 +14,8 @@ using UaeMetadatas;
 using Microsoft.Extensions.Logging;
 using Models.FileSystems;
 
-public class FsCopyCommand(
-    ILogger<FsCopyCommand> logger,
+public class FsExtractCommand(
+    ILogger<FsExtractCommand> logger,
     ICommandHelper commandHelper,
     IEnumerable<IPhysicalDrive> physicalDrives,
     string srcPath,
@@ -29,7 +28,7 @@ public class FsCopyCommand(
     UaeMetadata uaeMetadata = UaeMetadata.Auto)
     : FsCommandBase(commandHelper, physicalDrives)
 {
-    private readonly ILogger<FsCopyCommand> logger = logger;
+    private readonly ILogger<FsExtractCommand> logger = logger;
 
     public override async Task<Result> Execute(CancellationToken token)
     {
@@ -37,9 +36,18 @@ public class FsCopyCommand(
         var uaeMetadataHelper = new UaeMetadataHelper(appCache);
         using var volumeFactory = CreateVolumeFactory(uaeMetadataHelper, uaeMetadata);
 
-        OnInformationMessage($"Copying from source Path '{srcPath}' to destination path '{destPath}'");
+        OnInformationMessage($"Extracting from source path '{srcPath}' to destination path '{destPath}'");
 
         var stopwatch = new Stopwatch();
+
+        // get source extract walker
+        var srcWalkerResult = await GetExtractWalker(volumeFactory, srcPath, recursive);
+        if (srcWalkerResult.IsFaulted)
+        {
+            return new Result(srcWalkerResult.Error);
+        }
+
+        var srcWalker = srcWalkerResult.Value;
 
         // get destination target
         var destTargetResult = await OpenVolumeTarget(volumeFactory, destPath, recursive, makeDirectory,
@@ -51,31 +59,14 @@ public class FsCopyCommand(
 
         var destTarget = destTargetResult.Value;
 
-        // get source walker, which uses same volume as destination, if source is in same media and partition
-        OnDebugMessage($"Resolving path '{srcPath}'");
-        var srcVolumePathResult = await volumeFactory.Open(srcPath, VolumeAccess.Read, openArchives: false);
-        if (srcVolumePathResult.IsFaulted)
-        {
-            return new Result(srcVolumePathResult.Error);
-        }
-
-        var srcWalkerResult = await VolumeEntryWalker.Create(srcVolumePathResult.Value.Volume,
-            srcVolumePathResult.Value.PathComponents, recursive);
-        if (srcWalkerResult.IsFaulted)
-        {
-            return new Result(srcWalkerResult.Error);
-        }
-
-        var srcWalker = srcWalkerResult.Value;
-
         if (destTarget.IsSelfCopy(srcWalker))
         {
-            return new Result(new SelfCopyError($"Unable to copy from source path '{srcPath}' to destination path '{destPath}' onto itself"));
+            return new Result(new CyclicPathError($"Unable to extract from source path '{srcPath}' to destination path '{destPath}' onto itself"));
         }
 
         if (destTarget.IsCyclic(srcWalker))
         {
-            return new Result(new CyclicPathError($"Unable to copy cyclic path from source path '{srcPath}' to destination path '{destPath}'"));
+            return new Result(new CyclicPathError($"Unable to extract cyclic path from source path '{srcPath}' to destination path '{destPath}'"));
         }
 
         // iterate through source entries and write in destination
@@ -104,8 +95,8 @@ public class FsCopyCommand(
                 case EntryType.Dir:
                 case EntryType.LinkDir:
                     dirsCount++;
-                    var createDirectoryResult = await destTarget.CreateDirectory(entry,
-                        entry.RelativePathComponents, skipAttributes, isSingleFileOrUsesPattern);
+                    var createDirectoryResult = await destTarget.CreateDirectory(entry, entry.RelativePathComponents,
+                        skipAttributes, isSingleFileOrUsesPattern);
                     if (createDirectoryResult.IsFaulted)
                     {
                         return new Result(createDirectoryResult.Error);
@@ -129,8 +120,7 @@ public class FsCopyCommand(
                     }
 
                     await using var stream = openResult.Value;
-                    var createFileResult = await destTarget.CreateFile(entry,
-                        entry.RelativePathComponents, stream,
+                    var createFileResult = await destTarget.CreateFile(entry, entry.RelativePathComponents, stream,
                         skipAttributes, isSingleFileOrUsesPattern);
                     if (createFileResult.IsFaulted)
                     {
@@ -176,10 +166,55 @@ public class FsCopyCommand(
         {
             stats.Add($"{filesCount} {(filesCount == 1 ? "file" : "files")}");
         }
-        stats.Add($"{totalBytes.FormatBytes()} copied in {stopwatch.Elapsed.FormatElapsed()}");
-        
+        stats.Add($"{totalBytes.FormatBytes()} extracted in {stopwatch.Elapsed.FormatElapsed()}");
+
         OnInformationMessage(string.Join(", ", stats));
 
         return new Result();
+    }
+
+    private async Task<Result<VolumeEntryWalker>> GetExtractWalker(VolumeFactory volumeFactory, string path,
+        bool recursive)
+    {
+        OnDebugMessage($"Resolving path '{path}'");
+
+        var mediaResult = commandHelper.ResolveMedia(path);
+        if (mediaResult.IsFaulted)
+        {
+            return new Result<VolumeEntryWalker>(mediaResult.Error);
+        }
+
+        if (string.IsNullOrWhiteSpace(mediaResult.Value.MediaPath))
+        {
+            return new Result<VolumeEntryWalker>(
+                new PathNotFoundError($"Media path not defined",
+                    mediaResult.Value.MediaPath));
+        }
+
+        // set recursive true, if not recursive and virtual path is empty
+        // when extracting an archive specifying only the archive filename,
+        // it should extract all directories and files in it.
+        // when extracting an archive specifying archive filename and a virtual path to a file,
+        // it should leave recursive as is.
+        if (!recursive && string.IsNullOrEmpty(mediaResult.Value.FileSystemPath))
+        {
+            recursive = true;
+        }
+
+        var dataType = await commandHelper.DetectDataType(mediaResult.Value.MediaPath);
+        if (dataType is not (DataType.Zip or DataType.Lha or DataType.Lzx or DataType.Lzw or DataType.Adf
+            or DataType.Iso9660))
+        {
+            return new Result<VolumeEntryWalker>(new Error($"File system at path '{path}' not supported"));
+        }
+
+        var volumePathResult = await volumeFactory.Open(path, VolumeAccess.Read);
+        if (volumePathResult.IsFaulted)
+        {
+            return new Result<VolumeEntryWalker>(volumePathResult.Error);
+        }
+
+        var (volume, pathComponents) = volumePathResult.Value;
+        return await VolumeEntryWalker.Create(volume, pathComponents, recursive);
     }
 }

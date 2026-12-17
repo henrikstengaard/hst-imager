@@ -1,4 +1,4 @@
-﻿namespace Hst.Imager.Core.Commands
+﻿namespace Hst.Imager.Core.Commands.RdbCommands
 {
     using System.Collections.Generic;
     using System.IO;

@@ -1,4 +1,4 @@
-﻿namespace Hst.Imager.Core.Commands
+﻿namespace Hst.Imager.Core.Commands.RdbCommands
 {
     using System.Collections.Generic;
     using System.Linq;
@@ -8,28 +8,28 @@
     using Hst.Imager.Core.Helpers;
     using Microsoft.Extensions.Logging;
 
-    public class RdbPartDelCommand : CommandBase
+    public class RdbFsDelCommand : CommandBase
     {
-        private readonly ILogger<RdbPartDelCommand> logger;
+        private readonly ILogger<RdbFsDelCommand> logger;
         private readonly ICommandHelper commandHelper;
         private readonly IEnumerable<IPhysicalDrive> physicalDrives;
         private readonly string path;
-        private readonly int partitionNumber;
+        private readonly int fileSystemNumber;
 
-        public RdbPartDelCommand(ILogger<RdbPartDelCommand> logger, ICommandHelper commandHelper,
-            IEnumerable<IPhysicalDrive> physicalDrives, string path, int partitionNumber)
+        public RdbFsDelCommand(ILogger<RdbFsDelCommand> logger, ICommandHelper commandHelper,
+            IEnumerable<IPhysicalDrive> physicalDrives, string path, int fileSystemNumber)
         {
             this.logger = logger;
             this.commandHelper = commandHelper;
             this.physicalDrives = physicalDrives;
             this.path = path;
-            this.partitionNumber = partitionNumber;
+            this.fileSystemNumber = fileSystemNumber;
         }
 
         public override async Task<Result> Execute(CancellationToken token)
         {
-            OnInformationMessage($"Deleting partition from Rigid Disk Block at '{path}'");
-            
+            OnInformationMessage($"Deleting file system from Rigid Disk Block at '{path}'");
+
             OnDebugMessage($"Opening '{path}' for read/write");
 
             var writableMediaResult = await commandHelper.GetWritableMedia(physicalDrives, path);
@@ -50,17 +50,27 @@
                 return new Result(new Error("Rigid Disk Block not found"));
             }
 
-            var partitionBlocks = rigidDiskBlock.PartitionBlocks.ToList();
+            var fileSystemHeaderBlocks = rigidDiskBlock.FileSystemHeaderBlocks.ToList();
 
-            OnDebugMessage($"Deleting partition number '{partitionNumber}'");
+            OnDebugMessage($"Deleting file system number '{fileSystemNumber}'");
             
-            if (partitionNumber < 1 || partitionNumber > partitionBlocks.Count)
+            if (fileSystemNumber < 1 || fileSystemNumber > fileSystemHeaderBlocks.Count)
             {
-                return new Result(new Error($"Invalid partition number '{partitionNumber}'"));
+                return new Result(new Error($"Invalid file system number '{fileSystemNumber}'"));
             }
+
+            var fileSystemHeaderBlock = fileSystemHeaderBlocks[fileSystemNumber - 1];
             
-            partitionBlocks.RemoveAt(partitionNumber - 1);
-            rigidDiskBlock.PartitionBlocks = partitionBlocks;
+            var partitionBlocks = rigidDiskBlock.PartitionBlocks.ToList();
+            var partitionBlock =
+                partitionBlocks.FirstOrDefault(x => x.DosType.SequenceEqual(fileSystemHeaderBlock.DosType)); 
+            if (partitionBlock != null)
+            {
+                return new Result(new Error($"Partition number '{partitionBlocks.IndexOf(partitionBlock) + 1}' uses file system number '{fileSystemNumber}'"));
+            }
+
+            fileSystemHeaderBlocks.RemoveAt(fileSystemNumber - 1);
+            rigidDiskBlock.FileSystemHeaderBlocks = fileSystemHeaderBlocks;
             
             OnDebugMessage("Writing Rigid Disk Block");
             await MediaHelper.WriteRigidDiskBlockToMedia(media, rigidDiskBlock);

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Amiga.FileSystems;
 using Commands;
+using Commands.FsCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Xunit;
 using DiscUtils.Partitions;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.RdbCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Collections.Generic;
 using System.Threading;

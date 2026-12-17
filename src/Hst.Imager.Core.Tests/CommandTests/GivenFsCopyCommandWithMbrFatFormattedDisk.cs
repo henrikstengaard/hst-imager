@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Commands;
+using Commands.FsCommands;
 using DiscUtils.Fat;
 using DiscUtils.Partitions;
 using Hst.Core.Extensions;
