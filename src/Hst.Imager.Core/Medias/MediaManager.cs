@@ -211,8 +211,9 @@ namespace Hst.Imager.Core.Medias
 
             if (media.Stream == null)
             {
+                // shared for reading, so file can be opened while other processes like antivirus read it
                 media.SetStream(File.Open(path, FileMode.Open,
-                    media.IsWriteable ? FileAccess.ReadWrite : FileAccess.Read));
+                    media.IsWriteable ? FileAccess.ReadWrite : FileAccess.Read, FileShare.Read));
             }
 
             return media;
