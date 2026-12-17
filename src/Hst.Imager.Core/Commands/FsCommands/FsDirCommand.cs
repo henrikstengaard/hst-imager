@@ -4,7 +4,7 @@ using Hst.Imager.Core.MagicBytes;
 using Hst.Imager.Core.UaeMetadatas;
 using Hst.Imager.Core.Volumes;
 
-namespace Hst.Imager.Core.Commands;
+namespace Hst.Imager.Core.Commands.FsCommands;
 
 using System;
 using System.Collections.Generic;

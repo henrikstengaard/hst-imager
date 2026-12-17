@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.MbrCommands;
 using Hst.Imager.Core.Commands.GptCommands;
 using Hst.Imager.Core.Commands.PartitionCommands;
 using Hst.Imager.Core.Commands.RdbCommands;

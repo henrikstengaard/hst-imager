@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.FsCommands;
 using Hst.Imager.Core.UaeMetadatas;
 using Hst.Imager.Core.Volumes;
 using Microsoft.Extensions.Logging.Abstractions;

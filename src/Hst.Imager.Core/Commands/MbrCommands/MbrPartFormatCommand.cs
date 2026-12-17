@@ -7,7 +7,7 @@ using Hst.Imager.Core.FileSystems.Fat32;
 using Hst.Imager.Core.Helpers;
 using Hst.Imager.Core.Models;
 
-namespace Hst.Imager.Core.Commands
+namespace Hst.Imager.Core.Commands.MbrCommands
 {
     using System;
     using System.Collections.Generic;

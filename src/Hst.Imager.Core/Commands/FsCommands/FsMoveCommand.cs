@@ -12,7 +12,7 @@ using Hst.Imager.Core.UaeMetadatas;
 using Hst.Imager.Core.Volumes;
 using Microsoft.Extensions.Logging;
 
-namespace Hst.Imager.Core.Commands;
+namespace Hst.Imager.Core.Commands.FsCommands;
 
 public class FsMoveCommand(
     ILogger<FsMoveCommand> logger,

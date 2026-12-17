@@ -11,7 +11,7 @@ using Hst.Imager.Core.Models.FileSystems;
 using Hst.Imager.Core.UaeMetadatas;
 using Hst.Imager.Core.Volumes;
 
-namespace Hst.Imager.Core.Commands;
+namespace Hst.Imager.Core.Commands.FsCommands;
 
 public class FsDelCommand(
     ICommandHelper commandHelper,

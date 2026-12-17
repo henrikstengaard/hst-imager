@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.RdbCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 

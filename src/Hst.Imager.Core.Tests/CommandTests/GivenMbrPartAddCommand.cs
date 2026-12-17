@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Commands;
+using Commands.MbrCommands;
 using Microsoft.Extensions.Logging.Abstractions;
 using Models;
 using Xunit;

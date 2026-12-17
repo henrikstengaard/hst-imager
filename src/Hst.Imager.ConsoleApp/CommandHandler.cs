@@ -16,6 +16,7 @@ namespace Hst.Imager.ConsoleApp
     using System.Threading.Tasks;
     using Core;
     using Core.Commands;
+    using Core.Commands.FsCommands;
     using Core.Extensions;
     using Core.Models;
     using Hst.Core;
