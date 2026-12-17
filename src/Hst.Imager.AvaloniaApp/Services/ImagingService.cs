@@ -28,11 +28,13 @@ public class ImagingService : IImagingService
 
     private readonly ILoggerFactory _loggerFactory;
     private readonly AppStateModel _appState;
+    private readonly CommandContext _commandContext;
 
     public ImagingService(ILoggerFactory loggerFactory, AppStateModel appState)
     {
         _loggerFactory = loggerFactory;
         _appState = appState;
+        _commandContext = new CommandContext(loggerFactory, appState);
     }
 
     public async Task ReadAsync(string sourcePath, string destinationPath, long startOffset, long size, bool byteswap,
@@ -44,7 +46,7 @@ public class ImagingService : IImagingService
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var readPath = string.Concat(byteswap ? "+bs:" : string.Empty, sourcePath);
+        var readPath = CommandContext.GetMediaPath(sourcePath, byteswap);
         var cmd = new ReadCommand(
             _loggerFactory.CreateLogger<ReadCommand>(), commandHelper, physicalDrives,
             readPath, destinationPath,
@@ -66,7 +68,7 @@ public class ImagingService : IImagingService
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var writePath = string.Concat(byteswap ? "+bs:" : string.Empty, sourcePath);
+        var writePath = CommandContext.GetMediaPath(sourcePath, byteswap);
         var cmd = new WriteCommand(
             _loggerFactory.CreateLogger<WriteCommand>(), commandHelper, physicalDrives,
             writePath, destinationPath,
@@ -89,7 +91,7 @@ public class ImagingService : IImagingService
         var physicalDrives = await GetPhysicalDrivesAsync();
         using var commandHelper = CreateCommandHelper();
 
-        var cmpPath = string.Concat(byteswap ? "+bs:" : string.Empty, sourcePath);
+        var cmpPath = CommandContext.GetMediaPath(sourcePath, byteswap);
         var cmd = new CompareCommand(
             _loggerFactory.CreateLogger<CompareCommand>(), commandHelper, physicalDrives,
             cmpPath, sourceStartOffset, destinationPath, destinationStartOffset,
@@ -109,7 +111,7 @@ public class ImagingService : IImagingService
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var transferPath = string.Concat(byteswap ? "+bs:" : string.Empty, sourcePath);
+        var transferPath = CommandContext.GetMediaPath(sourcePath, byteswap);
         var cmd = new TransferCommand(commandHelper, transferPath, destinationPath,
             new Size(size, Unit.Bytes), false, srcStartOffset, destStartOffset,
             _appState.Settings.SparseFiles);
@@ -142,7 +144,7 @@ public class ImagingService : IImagingService
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var optimizePath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        var optimizePath = CommandContext.GetMediaPath(path, byteswap);
         var cmd = new OptimizeCommand(commandHelper, optimizePath, new Size(size, Unit.Bytes), PartitionTable.None,
             compact, examineFileSystems);
         cmd.DataProcessed += (_, args) => progress.Report(MapProgress("Optimizing", args, stage));
@@ -163,7 +165,7 @@ public class ImagingService : IImagingService
         using var cache = TrackCache(progress, cancellationToken);
         using var commandHelper = CreateCommandHelper();
 
-        var formatPath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        var formatPath = CommandContext.GetMediaPath(path, byteswap);
         var cmd = new FormatCommand(
             _loggerFactory.CreateLogger<FormatCommand>(), _loggerFactory, commandHelper, physicalDrives,
             formatPath, formatType, fileSystem, fileSystemPath, _appState.AppDataPath,
@@ -188,7 +190,7 @@ public class ImagingService : IImagingService
         using var commandHelper = CreateCommandHelper();
         var token = cache.Token;
 
-        var path = string.Concat(plan.Byteswap ? "+bs:" : string.Empty, plan.Path);
+        var path = CommandContext.GetMediaPath(plan.Path, plan.Byteswap);
 
         // PiStorm disk in master boot record or guid partition table partition added by preceding plan is
         // partitioned using partition number of partition read from disk
@@ -378,7 +380,7 @@ public class ImagingService : IImagingService
                     _loggerFactory.CreateLogger<GptPartDelCommand>(), commandHelper, physicalDrives, path,
                     partitionNumber),
                 PartitionTableType.RigidDiskBlock => new RdbPartDelCommand(
-                    _loggerFactory.CreateLogger<RdbInitCommand>(), commandHelper, physicalDrives, path,
+                    _loggerFactory.CreateLogger<RdbPartDelCommand>(), commandHelper, physicalDrives, path,
                     partitionNumber),
                 _ => throw new ImagingException($"Unsupported partition table '{plan.TableType}'")
             });
@@ -419,9 +421,7 @@ public class ImagingService : IImagingService
         var cloneFileSystemPaths = new Dictionary<PlannedFileSystem, string>();
         foreach (var fileSystem in cloneFileSystems)
         {
-            var outputPath = System.IO.Path.Combine(_appState.AppDataPath, "filesystems");
-            System.IO.Directory.CreateDirectory(outputPath);
-            var fileSystemPath = System.IO.Path.Combine(outputPath, $"clone-{Guid.NewGuid():N}");
+            var fileSystemPath = System.IO.Path.Combine(GetFileSystemsDirectory(), $"clone-{Guid.NewGuid():N}");
             await Run(new RdbFsExportCommand(_loggerFactory.CreateLogger<RdbFsExportCommand>(), commandHelper,
                 physicalDrives, path, fileSystem.CloneNumber!.Value, fileSystemPath));
             cloneFileSystemPaths[fileSystem] = fileSystemPath;
@@ -600,18 +600,14 @@ public class ImagingService : IImagingService
         var physicalDrives = await GetPhysicalDrivesAsync();
         using var commandHelper = CreateCommandHelper();
         ThrowIfFaulted(await new RdbFsExportCommand(_loggerFactory.CreateLogger<RdbFsExportCommand>(), commandHelper,
-                physicalDrives, string.Concat(byteswap ? "+bs:" : string.Empty, path), fileSystemNumber, outputPath)
+                physicalDrives, CommandContext.GetMediaPath(path, byteswap), fileSystemNumber, outputPath)
             .Execute(cancellationToken));
     }
 
     public async Task<RdbFileSystemInfo?> FindRdbFileSystemAsync(string mediaPath, string fileSystemName)
     {
         using var commandHelper = CreateCommandHelper();
-        var findResult = await AmigaFileSystemHelper.FindFileSystemInMedia(commandHelper, mediaPath, fileSystemName);
-        if (findResult.IsFaulted)
-            throw new ImagingException(findResult.Error?.Message ?? $"Failed to read '{mediaPath}'");
-
-        var (name, data) = findResult.Value;
+        var (name, data) = await FindFileSystemInMediaAsync(commandHelper, mediaPath, fileSystemName);
         if (data.Length == 0)
             return null;
 
@@ -629,11 +625,31 @@ public class ImagingService : IImagingService
         if (mediaPath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             return;
 
+        var (_, data) = await FindFileSystemInMediaAsync(commandHelper, mediaPath, fileSystemName);
+        if (data.Length == 0)
+            throw new ImagingException($"File system '{fileSystemName}' not found in '{mediaPath}'");
+    }
+
+    /// <summary>
+    /// Find file system in media like lha, adf or iso. Returns empty data, if file system is not found.
+    /// </summary>
+    private static async Task<(string Name, byte[] Data)> FindFileSystemInMediaAsync(ICommandHelper commandHelper,
+        string mediaPath, string fileSystemName)
+    {
         var findResult = await AmigaFileSystemHelper.FindFileSystemInMedia(commandHelper, mediaPath, fileSystemName);
         if (findResult.IsFaulted)
             throw new ImagingException(findResult.Error?.Message ?? $"Failed to read '{mediaPath}'");
-        if (findResult.Value.Item2.Length == 0)
-            throw new ImagingException($"File system '{fileSystemName}' not found in '{mediaPath}'");
+        return (findResult.Value.Item1, findResult.Value.Item2);
+    }
+
+    /// <summary>
+    /// Get directory in app data for file system files added to rigid disk block, creating it if it doesn't exist.
+    /// </summary>
+    private string GetFileSystemsDirectory()
+    {
+        var path = System.IO.Path.Combine(_appState.AppDataPath, "filesystems");
+        System.IO.Directory.CreateDirectory(path);
+        return path;
     }
 
     /// <summary>
@@ -769,17 +785,11 @@ public class ImagingService : IImagingService
             mediaPath = await FileSystemHelper.DownloadFile(mediaPath, _appState.AppDataPath,
                 System.IO.Path.GetFileName(new Uri(mediaPath).LocalPath));
 
-        var findResult = await AmigaFileSystemHelper.FindFileSystemInMedia(commandHelper, mediaPath, fileSystemName);
-        if (findResult.IsFaulted)
-            throw new ImagingException(findResult.Error?.Message ?? $"Failed to read '{mediaPath}'");
-
-        var (name, data) = findResult.Value;
+        var (name, data) = await FindFileSystemInMediaAsync(commandHelper, mediaPath, fileSystemName);
         if (data.Length == 0)
             throw new ImagingException($"File system '{fileSystemName}' not found in '{mediaPath}'");
 
-        var outputPath = System.IO.Path.Combine(_appState.AppDataPath, "filesystems");
-        System.IO.Directory.CreateDirectory(outputPath);
-        var fileSystemPath = System.IO.Path.Combine(outputPath,
+        var fileSystemPath = System.IO.Path.Combine(GetFileSystemsDirectory(),
             string.IsNullOrWhiteSpace(name) ? fileSystemName : System.IO.Path.GetFileName(name));
         await System.IO.File.WriteAllBytesAsync(fileSystemPath, data, token);
 
@@ -790,51 +800,48 @@ public class ImagingService : IImagingService
         bool byteswap, string logPath, IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Scanning partition table", progress, details, cancellationToken, (commandHelper, physicalDrives) =>
             new PartitionTableScanCommand(_loggerFactory.CreateLogger<PartitionTableScanCommand>(), commandHelper,
-                physicalDrives, GetRecoveryPath(path, byteswap), logPath, partitionTableType));
+                physicalDrives, CommandContext.GetMediaPath(path, byteswap), logPath, partitionTableType));
 
     public Task<RecoveryReport> RepairPartitionTableAsync(string path, PartitionTableType? partitionTableType,
         RecoveryMode rdbMode, bool byteswap, string logPath, IProgress<ProgressModel> progress,
         CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Repairing partition table", progress, details, cancellationToken, (commandHelper, physicalDrives) =>
             new PartitionTableRepairCommand(_loggerFactory.CreateLogger<PartitionTableRepairCommand>(),
-                commandHelper, physicalDrives, GetRecoveryPath(path, byteswap), logPath, partitionTableType,
+                commandHelper, physicalDrives, CommandContext.GetMediaPath(path, byteswap), logPath, partitionTableType,
                 rdbMode));
 
     public Task<RecoveryReport> ScanFileSystemAsync(string path, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Scanning file system", progress, details, cancellationToken, (commandHelper, physicalDrives) =>
             new FsScanCommand(_loggerFactory.CreateLogger<FsScanCommand>(), commandHelper, physicalDrives,
-                GetRecoveryPath(path, byteswap), logPath));
+                CommandContext.GetMediaPath(path, byteswap), logPath));
 
     public Task<RecoveryReport> RepairFileSystemAsync(string path, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Repairing file system", progress, details, cancellationToken, (commandHelper, physicalDrives) =>
             new FsRepairCommand(_loggerFactory.CreateLogger<FsRepairCommand>(), commandHelper, physicalDrives,
-                GetRecoveryPath(path, byteswap), logPath));
+                CommandContext.GetMediaPath(path, byteswap), logPath));
 
     public Task<RecoveryReport> SalvageFileSystemAsync(string path, string outputPath, UaeMetadata uaeMetadata,
         bool salvageOrphans, bool byteswap, string logPath, IProgress<ProgressModel> progress,
         CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Salvaging file system", progress, details, cancellationToken, (commandHelper, physicalDrives) =>
             new FsSalvageCommand(_loggerFactory.CreateLogger<FsSalvageCommand>(), commandHelper, physicalDrives,
-                GetRecoveryPath(path, byteswap), outputPath, uaeMetadata, salvageOrphans, logPath));
+                CommandContext.GetMediaPath(path, byteswap), outputPath, uaeMetadata, salvageOrphans, logPath));
 
     public Task<RecoveryReport> FullScanAsync(string path, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Scanning partition tables and file systems", progress, details, cancellationToken,
             (commandHelper, physicalDrives) =>
                 new FullScanCommand(_loggerFactory.CreateLogger<FullScanCommand>(), commandHelper,
-                    physicalDrives, GetRecoveryPath(path, byteswap), logPath));
+                    physicalDrives, CommandContext.GetMediaPath(path, byteswap), logPath));
 
     public Task<RecoveryReport> FullRepairAsync(string path, RecoveryMode rdbMode, bool byteswap, string logPath,
         IProgress<ProgressModel> progress, CancellationToken cancellationToken, IProgress<string>? details = null) =>
         RecoverAsync("Repairing partition tables and file systems", progress, details, cancellationToken,
             (commandHelper, physicalDrives) =>
                 new FullRepairCommand(_loggerFactory.CreateLogger<FullRepairCommand>(), commandHelper,
-                    physicalDrives, GetRecoveryPath(path, byteswap), logPath, rdbMode));
-
-    private static string GetRecoveryPath(string path, bool byteswap) =>
-        string.Concat(byteswap ? "+bs:" : string.Empty, path);
+                    physicalDrives, CommandContext.GetMediaPath(path, byteswap), logPath, rdbMode));
 
     /// <summary>
     /// Run recovery command and return report.
@@ -871,9 +878,8 @@ public class ImagingService : IImagingService
     {
         // calculated in background without cache, so it doesn't use same cache files as running tasks
         var physicalDrives = await GetPhysicalDrivesAsync();
-        using var commandHelper = new CommandHelper(_loggerFactory.CreateLogger<ICommandHelper>(),
-            _appState.IsAdministrator, _appState.Settings.SparseFiles, false, _appState.Settings.CacheType);
-        var mediaPath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        using var commandHelper = _commandContext.CreateCommandHelper(useCache: false);
+        var mediaPath = CommandContext.GetMediaPath(path, byteswap);
         if (tableType == PartitionTableType.RigidDiskBlock)
         {
             var rdbCommand = new RdbPartMinSizeCommand(_loggerFactory.CreateLogger<RdbPartMinSizeCommand>(),
@@ -888,29 +894,9 @@ public class ImagingService : IImagingService
         return command.MinSize;
     }
 
-    private async Task<List<IPhysicalDrive>> GetPhysicalDrivesAsync()
-    {
-        var physicalDriveManager = CreatePhysicalDriveManager();
-        return (await physicalDriveManager.GetPhysicalDrives(_appState.Settings.AllPhysicalDrives)).ToList();
-    }
+    private Task<List<IPhysicalDrive>> GetPhysicalDrivesAsync() => _commandContext.GetPhysicalDrivesAsync();
 
-    private IPhysicalDriveManager CreatePhysicalDriveManager()
-    {
-        if (Hst.Core.OperatingSystem.IsWindows())
-            return new WindowsPhysicalDriveManager(_loggerFactory.CreateLogger<WindowsPhysicalDriveManager>());
-        if (Hst.Core.OperatingSystem.IsMacOs())
-            return new MacOsPhysicalDriveManager(_loggerFactory.CreateLogger<MacOsPhysicalDriveManager>());
-        if (Hst.Core.OperatingSystem.IsLinux())
-            return new LinuxPhysicalDriveManager(_loggerFactory.CreateLogger<LinuxPhysicalDriveManager>());
-        return new StaticPhysicalDriveManager([]);
-    }
-
-    private CommandHelper CreateCommandHelper() =>
-        new(_loggerFactory.CreateLogger<ICommandHelper>(),
-            _appState.IsAdministrator,
-            _appState.Settings.SparseFiles,
-            _appState.Settings.UseCache,
-            _appState.Settings.CacheType);
+    private CommandHelper CreateCommandHelper() => _commandContext.CreateCommandHelper();
 
     /// <summary>
     /// Get stage for writing data to cache, if use cache is enabled and destination is cached.

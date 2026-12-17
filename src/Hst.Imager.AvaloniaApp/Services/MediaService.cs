@@ -16,12 +16,12 @@ namespace Hst.Imager.AvaloniaApp.Services;
 public class MediaService : IMediaService
 {
     private readonly ILoggerFactory _loggerFactory;
-    private readonly AppStateModel _appState;
+    private readonly CommandContext _commandContext;
 
     public MediaService(ILoggerFactory loggerFactory, AppStateModel appState)
     {
         _loggerFactory = loggerFactory;
-        _appState = appState;
+        _commandContext = new CommandContext(loggerFactory, appState);
     }
 
     // commands runs on thread pool to keep ui responsive while accessing physical disks
@@ -40,11 +40,10 @@ public class MediaService : IMediaService
 
     private async Task<bool> IsBlank(string path, bool byteswap, CancellationToken cancellationToken)
     {
-        var physicalDriveManager = CreatePhysicalDriveManager();
-        var physicalDrives = (await physicalDriveManager.GetPhysicalDrives(_appState.Settings.AllPhysicalDrives)).ToList();
+        var physicalDrives = await _commandContext.GetPhysicalDrivesAsync();
 
-        using var commandHelper = CreateCommandHelper();
-        var mediaPath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        using var commandHelper = _commandContext.CreateCommandHelper();
+        var mediaPath = CommandContext.GetMediaPath(path, byteswap);
         var mediaResult = await commandHelper.GetReadableMedia(physicalDrives, mediaPath);
         if (mediaResult.IsFaulted)
             throw new ImagingException(mediaResult.Error?.Message ?? $"Failed to open '{path}'");
@@ -59,10 +58,9 @@ public class MediaService : IMediaService
 
     private async Task<IEnumerable<MediaInfo>> ListMedia(CancellationToken cancellationToken)
     {
-        var physicalDriveManager = CreatePhysicalDriveManager();
-        var physicalDrives = (await physicalDriveManager.GetPhysicalDrives(_appState.Settings.AllPhysicalDrives)).ToList();
+        var physicalDrives = await _commandContext.GetPhysicalDrivesAsync();
 
-        using var commandHelper = CreateCommandHelper();
+        using var commandHelper = _commandContext.CreateCommandHelper();
         var listCommand = new ListCommand(_loggerFactory.CreateLogger<ListCommand>(), commandHelper, physicalDrives);
 
         IEnumerable<MediaInfo> result = [];
@@ -80,11 +78,10 @@ public class MediaService : IMediaService
 
     private async Task<MediaInfo?> GetMediaInfo(string path, bool byteswap, bool allowNonExisting, CancellationToken cancellationToken)
     {
-        var physicalDriveManager = CreatePhysicalDriveManager();
-        var physicalDrives = (await physicalDriveManager.GetPhysicalDrives(_appState.Settings.AllPhysicalDrives)).ToList();
+        var physicalDrives = await _commandContext.GetPhysicalDrivesAsync();
 
-        using var commandHelper = CreateCommandHelper();
-        var infoPath = string.Concat(byteswap ? "+bs:" : string.Empty, path);
+        using var commandHelper = _commandContext.CreateCommandHelper();
+        var infoPath = CommandContext.GetMediaPath(path, byteswap);
         var infoCommand = new InfoCommand(_loggerFactory.CreateLogger<InfoCommand>(), commandHelper, physicalDrives, infoPath, allowNonExisting);
 
         MediaInfo? result = null;
@@ -99,22 +96,4 @@ public class MediaService : IMediaService
 
         return result;
     }
-
-    private IPhysicalDriveManager CreatePhysicalDriveManager()
-    {
-        if (Hst.Core.OperatingSystem.IsWindows())
-            return new WindowsPhysicalDriveManager(_loggerFactory.CreateLogger<WindowsPhysicalDriveManager>());
-        if (Hst.Core.OperatingSystem.IsMacOs())
-            return new MacOsPhysicalDriveManager(_loggerFactory.CreateLogger<MacOsPhysicalDriveManager>());
-        if (Hst.Core.OperatingSystem.IsLinux())
-            return new LinuxPhysicalDriveManager(_loggerFactory.CreateLogger<LinuxPhysicalDriveManager>());
-        return new StaticPhysicalDriveManager([]);
-    }
-
-    private CommandHelper CreateCommandHelper() =>
-        new(_loggerFactory.CreateLogger<ICommandHelper>(),
-            _appState.IsAdministrator,
-            _appState.Settings.SparseFiles,
-            _appState.Settings.UseCache,
-            _appState.Settings.CacheType);
 }

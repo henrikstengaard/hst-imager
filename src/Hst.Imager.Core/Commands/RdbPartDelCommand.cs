@@ -10,13 +10,13 @@
 
     public class RdbPartDelCommand : CommandBase
     {
-        private readonly ILogger<RdbInitCommand> logger;
+        private readonly ILogger<RdbPartDelCommand> logger;
         private readonly ICommandHelper commandHelper;
         private readonly IEnumerable<IPhysicalDrive> physicalDrives;
         private readonly string path;
         private readonly int partitionNumber;
 
-        public RdbPartDelCommand(ILogger<RdbInitCommand> logger, ICommandHelper commandHelper,
+        public RdbPartDelCommand(ILogger<RdbPartDelCommand> logger, ICommandHelper commandHelper,
             IEnumerable<IPhysicalDrive> physicalDrives, string path, int partitionNumber)
         {
             this.logger = logger;
