@@ -135,8 +135,8 @@ public class VolumeFactory : IDisposable
         return new VolumePath(_localDirectoryVolume, pathComponents);
     }
 
-    private static string[] SplitFileSystemPath(MediaResult mediaResult) =>
-        (mediaResult.FileSystemPath ?? string.Empty).Split(mediaResult.DirectorySeparatorChar,
+    private static string[] SplitFileSystemPath(ResolvedMedia resolvedMedia) =>
+        (resolvedMedia.FileSystemPath ?? string.Empty).Split(resolvedMedia.DirectorySeparatorChar,
             StringSplitOptions.RemoveEmptyEntries);
 
     private static bool IsArchive(DataType dataType) =>
@@ -149,7 +149,7 @@ public class VolumeFactory : IDisposable
     /// <summary>
     /// Get cache key for media path and file system path components identifying the partition.
     /// </summary>
-    private static string GetCacheKey(MediaResult mediaResult, string[] fileSystemPathComponents)
+    private static string GetCacheKey(ResolvedMedia resolvedMedia, string[] fileSystemPathComponents)
     {
         var partitionPathComponentsCount = 0;
         if (fileSystemPathComponents.Length >= 2 &&
@@ -163,7 +163,7 @@ public class VolumeFactory : IDisposable
                 : 2;
         }
 
-        return string.Join("|", PathHelper.GetFullPath(mediaResult.MediaPath), mediaResult.Modifiers,
+        return string.Join("|", PathHelper.GetFullPath(resolvedMedia.MediaPath), resolvedMedia.Modifiers,
             string.Join("/", fileSystemPathComponents.Take(partitionPathComponentsCount)));
     }
 
@@ -286,7 +286,7 @@ public class VolumeFactory : IDisposable
         return fileSystemPathComponents.Skip(skip).ToArray();
     }
 
-    private async Task<Result<VolumePath>> OpenArchive(MediaResult resolvedMedia, DataType dataType,
+    private async Task<Result<VolumePath>> OpenArchive(ResolvedMedia resolvedMedia, DataType dataType,
         string[] pathComponents, string cacheKey)
     {
         if (_volumes.TryGetValue(cacheKey, out var cachedVolume))

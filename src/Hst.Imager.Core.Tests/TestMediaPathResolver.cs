@@ -20,7 +20,7 @@ public class TestMediaPathResolver : MediaPathResolver
         this.testMedias = testMedias;
     }
 
-    public override Result<MediaResult> ResolveMedia(string path, bool allowNonExisting = false)
+    public override Result<ResolvedMedia> ResolveMedia(string path, bool allowNonExisting = false)
     {
         ArgumentNullException.ThrowIfNull(path);
 
@@ -35,7 +35,7 @@ public class TestMediaPathResolver : MediaPathResolver
             ? path.Substring(testMedia.Path.Length + 1)
             : string.Empty;
 
-        return new Result<MediaResult>(new MediaResult
+        return new Result<ResolvedMedia>(new ResolvedMedia
         {
             Exists = true,
             FullPath = path,
