@@ -127,7 +127,7 @@
             PartitionTableType partitionTableTypeContext = PartitionTableType.None) =>
             DiskInfoReader.ReadDiskInfo(media, partitionTableTypeContext);
 
-        public Result<MediaResult> ResolveMedia(string path, bool allowNonExisting = false) =>
+        public Result<ResolvedMedia> ResolveMedia(string path, bool allowNonExisting = false) =>
             PathResolver.ResolveMedia(path, allowNonExisting);
 
         public ModifierResult ResolveModifiers(string path) => PathResolver.ResolveModifiers(path);

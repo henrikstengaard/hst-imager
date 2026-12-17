@@ -12,7 +12,7 @@ namespace Hst.Imager.Core.Medias
         /// Resolves a path into media path and file system path, e.g. disk.img\rdb\dh0 resolves to
         /// media path disk.img and file system path rdb\dh0.
         /// </summary>
-        Result<MediaResult> ResolveMedia(string path, bool allowNonExisting = false);
+        Result<ResolvedMedia> ResolveMedia(string path, bool allowNonExisting = false);
 
         /// <summary>
         /// Resolves modifiers in the start of the path, e.g. +bs:/path/to/file.

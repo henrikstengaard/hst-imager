@@ -1,9 +1,10 @@
 ﻿namespace Hst.Imager.Core.Commands;
 
 /// <summary>
-/// TODO: Rename to ResolvedMedia
+/// Media resolved from a path: the part of the path pointing to a media file or physical drive, the virtual path
+/// in the media and modifiers like byte swap.
 /// </summary>
-public class MediaResult
+public class ResolvedMedia
 {
     public bool Exists { get; set; }
     

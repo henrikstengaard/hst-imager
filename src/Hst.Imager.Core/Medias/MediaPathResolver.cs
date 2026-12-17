@@ -17,7 +17,7 @@ namespace Hst.Imager.Core.Medias
             this.logger = logger;
         }
 
-        public virtual Result<MediaResult> ResolveMedia(string path, bool allowNonExisting = false)
+        public virtual Result<ResolvedMedia> ResolveMedia(string path, bool allowNonExisting = false)
         {
             logger.LogDebug($"Resolving path '{path}'");
 
@@ -68,7 +68,7 @@ namespace Hst.Imager.Core.Medias
                 logger.LogDebug($"Media Path: '{physicalDriveMediaPath}'");
                 logger.LogDebug($"File system Path: '{fileSystemPath}'");
 
-                return new Result<MediaResult>(new MediaResult
+                return new Result<ResolvedMedia>(new ResolvedMedia
                 {
                     Exists = true,
                     FullPath = path,
@@ -102,7 +102,7 @@ namespace Hst.Imager.Core.Medias
                     logger.LogDebug($"Media Path: '{mediaPath}'");
                     logger.LogDebug($"File system Path: '{fileSystemPath}'");
 
-                    return new Result<MediaResult>(new MediaResult
+                    return new Result<ResolvedMedia>(new ResolvedMedia
                     {
                         Exists = true,
                         FullPath = path,
@@ -124,7 +124,7 @@ namespace Hst.Imager.Core.Medias
 
             if (!Directory.Exists(path) && !allowNonExisting)
             {
-                return new Result<MediaResult>(new PathNotFoundError($"Path not found '{path}'", path));
+                return new Result<ResolvedMedia>(new PathNotFoundError($"Path not found '{path}'", path));
             }
 
             fileSystemPath = existingMediaPath.Length + 1 < path.Length
@@ -134,7 +134,7 @@ namespace Hst.Imager.Core.Medias
             logger.LogDebug($"Media Path: '{existingMediaPath}'");
             logger.LogDebug($"File system Path: '{fileSystemPath}'");
 
-            return new Result<MediaResult>(new MediaResult
+            return new Result<ResolvedMedia>(new ResolvedMedia
             {
                 FullPath = path,
                 MediaPath = existingMediaPath,
