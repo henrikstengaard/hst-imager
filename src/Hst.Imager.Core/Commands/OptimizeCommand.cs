@@ -8,6 +8,7 @@
     using System.Threading.Tasks;
     using Hst.Core;
     using Extensions;
+    using Helpers;
     using MagicBytes;
     using Models;
     using Optimization;
@@ -258,7 +259,7 @@
             }
 
             OnDebugMessage($"Replacing '{mediaPath}' with '{tempPath}'");
-            File.Move(tempPath, mediaPath, true);
+            await FileHelper.Move(tempPath, mediaPath, true, token);
 
             OptimizedFileSize = SparseFile.GetSizeOnDisk(mediaPath);
 

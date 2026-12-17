@@ -23,6 +23,26 @@ public abstract class ExFatPartitionTestBase
     protected const int SectorSize = 512;
 
     /// <summary>
+    /// Open media as readable and assert it's opened, so an error opening it is reported instead of a null media.
+    /// </summary>
+    protected static async Task<Models.Media> OpenReadableMedia(TestCommandHelper testCommandHelper, string path)
+    {
+        var mediaResult = await testCommandHelper.GetReadableFileMedia(path);
+        Assert.True(mediaResult.IsSuccess, $"Failed to open '{path}' as readable: {mediaResult.Error}");
+        return mediaResult.Value;
+    }
+
+    /// <summary>
+    /// Open media as writable and assert it's opened, so an error opening it is reported instead of a null media.
+    /// </summary>
+    protected static async Task<Models.Media> OpenWritableMedia(TestCommandHelper testCommandHelper, string path)
+    {
+        var mediaResult = await testCommandHelper.GetWritableFileMedia(path);
+        Assert.True(mediaResult.IsSuccess, $"Failed to open '{path}' as writable: {mediaResult.Error}");
+        return mediaResult.Value;
+    }
+
+    /// <summary>
     /// Create disk with partitions formatted with exFAT file system. Partitions are defined by start sector and
     /// number of sectors.
     /// </summary>
@@ -31,7 +51,7 @@ public abstract class ExFatPartitionTestBase
     {
         testCommandHelper.AddTestMedia(path, diskSize);
 
-        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        using var media = await OpenWritableMedia(testCommandHelper, path);
         var disk = await MediaHelper.ResolveVirtualDisk(media);
 
         if (tableType == PartitionTableType.MasterBootRecord)
@@ -63,7 +83,7 @@ public abstract class ExFatPartitionTestBase
     protected static async Task<(long StartSector, long EndSector)> ReadPartition(
         TestCommandHelper testCommandHelper, string path, PartitionTableType tableType, int partitionNumber = 1)
     {
-        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        using var media = await OpenReadableMedia(testCommandHelper, path);
         var disk = await MediaHelper.ResolveVirtualDisk(media);
         var partition = GetPartitionTable(disk, tableType).Partitions[partitionNumber - 1];
         return (partition.FirstSector, partition.LastSector);
@@ -73,7 +93,7 @@ public abstract class ExFatPartitionTestBase
         PartitionTableType tableType, int partitionNumber = 1)
     {
         var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType, partitionNumber);
-        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        using var media = await OpenReadableMedia(testCommandHelper, path);
         var stream = MediaHelper.GetStreamFromMedia(media);
         return (await ExFatBootSector.Read(stream, startSector * SectorSize, CancellationToken.None)).Value;
     }
@@ -85,7 +105,7 @@ public abstract class ExFatPartitionTestBase
         string path, PartitionTableType tableType, int partitionNumber = 1)
     {
         var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType, partitionNumber);
-        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        using var media = await OpenReadableMedia(testCommandHelper, path);
         var stream = MediaHelper.GetStreamFromMedia(media);
         var main = new byte[12 * SectorSize];
         var backup = new byte[12 * SectorSize];
@@ -118,7 +138,7 @@ public abstract class ExFatPartitionTestBase
         Assert.True((ulong)layout.FatLength * (ulong)SectorSize >= (layout.ClusterCount + 2UL) * 4);
         Assert.True(layout.FatOffset + layout.FatLength <= layout.ClusterHeapOffset);
 
-        using var media = (await testCommandHelper.GetReadableFileMedia(path)).Value;
+        using var media = await OpenReadableMedia(testCommandHelper, path);
         var stream = MediaHelper.GetStreamFromMedia(media);
         var result = await ExFatResizer.GetMinSize(stream, startSector * SectorSize, CancellationToken.None);
         if (result.IsFaulted)
@@ -145,7 +165,7 @@ public abstract class ExFatPartitionTestBase
         PartitionTableType tableType)
     {
         var (startSector, _) = await ReadPartition(testCommandHelper, path, tableType);
-        using var media = (await testCommandHelper.GetWritableFileMedia(path)).Value;
+        using var media = await OpenWritableMedia(testCommandHelper, path);
         var stream = MediaHelper.GetStreamFromMedia(media);
         var bootSector = new byte[SectorSize];
         stream.Seek(startSector * SectorSize, SeekOrigin.Begin);
@@ -237,8 +257,8 @@ public abstract class ExFatPartitionTestBase
         PartitionTableType tableType, int partitionNumber, bool writable, Action<ExFatFileSystem> action)
     {
         using var media = writable
-            ? (await testCommandHelper.GetWritableFileMedia(path)).Value
-            : (await testCommandHelper.GetReadableFileMedia(path)).Value;
+            ? await OpenWritableMedia(testCommandHelper, path)
+            : await OpenReadableMedia(testCommandHelper, path);
         var disk = await MediaHelper.ResolveVirtualDisk(media);
         var partition = GetPartitionTable(disk, tableType).Partitions[partitionNumber - 1];
         using var partitionStream = partition.Open();
