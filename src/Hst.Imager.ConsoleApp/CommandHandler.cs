@@ -45,6 +45,8 @@ namespace Hst.Imager.ConsoleApp
             return loggerFactory.CreateLogger<T>();
         }
 
+        private static bool _commandLoggerSubscribed;
+
         private static ICommandHelper GetCommandHelper(bool useCache = false)
         {
             var commandHelper = new CommandHelper(GetLogger<CommandHelper>(), User.IsAdministrator,
@@ -55,13 +57,27 @@ namespace Hst.Imager.ConsoleApp
             commandHelper.WarningMessage += (_, message) => { Log.Logger.Warning(message); };
             commandHelper.InformationMessage += (_, message) => { Log.Logger.Information(message); };
             commandHelper.DataProcessed += async (sender, args) => await WriteProcessMessage(sender, args);
-            
+
+            SubscribeCommandLogger();
+
+            return commandHelper;
+        }
+
+        /// <summary>
+        /// Subscribe to command logger once, as it's a singleton and scripts run multiple commands in same process.
+        /// </summary>
+        private static void SubscribeCommandLogger()
+        {
+            if (_commandLoggerSubscribed)
+            {
+                return;
+            }
+
+            _commandLoggerSubscribed = true;
             CommandLogger.Instance.DebugMessage += (_, message) => { Log.Logger.Debug(message); };
             CommandLogger.Instance.WarningMessage += (_, message) => { Log.Logger.Warning(message); };
             CommandLogger.Instance.InformationMessage += (_, message) => { Log.Logger.Information(message); };
             CommandLogger.Instance.DataProcessed += async (sender, args) => await WriteProcessMessage(sender, args);
-            
-            return commandHelper;
         }
 
         private static async Task<IEnumerable<IPhysicalDrive>> GetPhysicalDrives()
@@ -103,7 +119,7 @@ namespace Hst.Imager.ConsoleApp
         }
         
         private static readonly Regex SizeUnitRegex =
-            new("^(\\d+)([\\.]{1}\\d+)?(kb|mb|gb|%)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+            new("^(\\d+)([\\.]{1}\\d+)?(kb|mb|gb|tb|%)?$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         private static Size ParseSize(string size)
         {
@@ -715,7 +731,7 @@ namespace Hst.Imager.ConsoleApp
         public static async Task RdbPartDel(string path, int partitionNumber)
         {
             using var commandHelper = GetCommandHelper();
-            await Execute(new RdbPartDelCommand(GetLogger<RdbInitCommand>(), commandHelper,
+            await Execute(new RdbPartDelCommand(GetLogger<RdbPartDelCommand>(), commandHelper,
                 await GetPhysicalDrives(), path, partitionNumber));
         }
 
