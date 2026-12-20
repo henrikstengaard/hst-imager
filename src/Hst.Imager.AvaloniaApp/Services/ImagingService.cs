@@ -191,85 +191,559 @@ public class ImagingService : IImagingService
         using var commandHelper = CreateCommandHelper();
         var token = cache.Token;
 
+        var path = await GetPartitionPathAsync(plan, commandHelper, physicalDrives, token);
+        var run = new PartitionRun(plan, path, commandHelper, physicalDrives, progress, stage, token);
+
+        run.ReportStep();
+
+        await CheckPartitionsAsync(run);
+
+        if (plan.Initialize)
+            await InitializePartitionTableAsync(run);
+
+        await DeletePartitionsAsync(run);
+        await ResizeAndMovePartitionsAsync(run);
+        await UpdateRdbPartitionsAsync(run);
+
+        // export file systems to clone before existing file systems are updated or deleted, which changes their
+        // numbers and data. cloned file systems are added from exported files
+        var cloneFileSystemPaths = await ExportCloneFileSystemsAsync(run);
+        await UpdateRdbFileSystemsAsync(run);
+        await DeleteRdbFileSystemsAsync(run);
+        await AddRdbFileSystemsAsync(run, cloneFileSystemPaths);
+
+        if (run.IsRdb)
+            await AddMissingRdbFileSystemsAsync(run);
+
+        await AddPartitionsAsync(run);
+        await FormatPartitionsAsync(run);
+
+        if (physicalDrives.Any(x => plan.Path.StartsWith(x.Path, StringComparison.OrdinalIgnoreCase)))
+            await commandHelper.RescanPhysicalDrives();
+
+        run.Complete();
+    }
+
+    /// <summary>
+    /// Get path to partition. PiStorm disk in master boot record or guid partition table partition added by
+    /// preceding plan is partitioned using partition number of partition read from disk.
+    /// </summary>
+    private async Task<string> GetPartitionPathAsync(PartitionPlan plan, ICommandHelper commandHelper,
+        List<IPhysicalDrive> physicalDrives, CancellationToken token)
+    {
         var path = CommandContext.GetMediaPath(plan.Path, plan.Byteswap);
+        if (!plan.ContainerStartOffset.HasValue)
+            return path;
 
-        // PiStorm disk in master boot record or guid partition table partition added by preceding plan is
-        // partitioned using partition number of partition read from disk
-        if (plan.ContainerStartOffset.HasValue)
+        var containerTableType = plan.ContainerTableType == PartitionTableType.GuidPartitionTable
+            ? PartitionTableType.GuidPartitionTable
+            : PartitionTableType.MasterBootRecord;
+        var containerPartitionNumbers = await ReadPartitionNumbersAsync(commandHelper, physicalDrives, path,
+            containerTableType, token);
+        if (!containerPartitionNumbers.TryGetValue(plan.ContainerStartOffset.Value,
+                out var containerPartitionNumber))
         {
-            var containerTableType = plan.ContainerTableType == PartitionTableType.GuidPartitionTable
-                ? PartitionTableType.GuidPartitionTable
-                : PartitionTableType.MasterBootRecord;
-            var containerPartitionNumbers = await ReadPartitionNumbersAsync(commandHelper, physicalDrives, path,
-                containerTableType, token);
-            if (!containerPartitionNumbers.TryGetValue(plan.ContainerStartOffset.Value,
-                    out var containerPartitionNumber))
-            {
-                throw new ImagingException(
-                    $"PiStorm partition at offset {plan.ContainerStartOffset.Value} not found in {(containerTableType == PartitionTableType.GuidPartitionTable ? "Guid Partition Table" : "Master Boot Record")}");
-            }
-
-            var separator = plan.Path.StartsWith('/') ? "/" : "\\";
-            path = string.Concat(path, separator,
-                containerTableType == PartitionTableType.GuidPartitionTable ? "gpt" : "mbr", separator,
-                containerPartitionNumber);
+            throw new ImagingException(
+                $"PiStorm partition at offset {plan.ContainerStartOffset.Value} not found in {(containerTableType == PartitionTableType.GuidPartitionTable ? "Guid Partition Table" : "Master Boot Record")}");
         }
 
-        var isRdb = plan.TableType == PartitionTableType.RigidDiskBlock;
-        var rdbDosTypes = isRdb
-            ? plan.AddPartitions.Select(x => GetDosType(x.FileSystem)).Distinct().ToList()
-            : [];
-        var cloneFileSystems = plan.AddFileSystems.Where(x => x.CloneNumber.HasValue).ToList();
+        var separator = plan.Path.StartsWith('/') ? "/" : "\\";
+        return string.Concat(path, separator,
+            containerTableType == PartitionTableType.GuidPartitionTable ? "gpt" : "mbr", separator,
+            containerPartitionNumber);
+    }
 
-        var shrinkPartitions = plan.ResizePartitions.Where(x => !x.IsExpanded).ToList();
-        var expandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
+    /// <summary>
+    /// Check partitions before anything is changed: partitions to shrink, as files might not fit in new size,
+    /// file systems of partitions to expand support new size and file systems of partitions to move.
+    /// Space for new size of expanded partitions isn't checked, as it can be used by partitions, which are deleted,
+    /// shrunk or moved first.
+    /// </summary>
+    private async Task CheckPartitionsAsync(PartitionRun run)
+    {
+        foreach (var resize in run.ShrinkPartitions)
+            await ResizePartitionAsync(run, resize, resize.Number, true);
 
-        // master boot record and guid partition table partitions to expand are checked before anything is changed, as
-        // file system might not support new size
-        var checkExpandPartitions = isRdb ? [] : expandPartitions;
+        foreach (var resize in run.CheckExpandPartitions)
+            await ResizePartitionAsync(run, resize, resize.Number, false, true);
 
-        // file systems are checked when shrinking and expanding partitions, so only partitions, which aren't shrunk or
-        // expanded, are checked
-        var checkPartitionNumbers = plan.MovePartitions.Select(x => x.Number).Distinct()
-            .Where(x => shrinkPartitions.All(s => s.Number != x) && checkExpandPartitions.All(e => e.Number != x))
-            .ToList();
+        foreach (var number in run.CheckPartitionNumbers)
+            await MovePartitionAsync(run, number, number, 0, true);
+    }
 
-        var steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
-                    plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
-                    shrinkPartitions.Count * 2 + expandPartitions.Count + checkExpandPartitions.Count +
-                    checkPartitionNumbers.Count + plan.MovePartitions.Count +
-                    plan.UpdateFileSystems.Count +
-                    plan.DeleteFileSystemNumbers.Count + plan.AddFileSystems.Count * 2 + rdbDosTypes.Count +
-                    cloneFileSystems.Count +
-                    plan.AddPartitions.Count * 2 + plan.FormatPartitions.Count + 1;
-        var stepsExecuted = 0;
+    private async Task InitializePartitionTableAsync(PartitionRun run)
+    {
+        var plan = run.Plan;
 
-        void ReportStep() => progress.Report(new ProgressModel
+        // erase partition tables for whole disk, a part of it like a PiStorm disk only has rigid disk block.
+        // keeping master boot record for a hybrid disk only erases sectors rigid disk block can be written to
+        if (plan.KeepMasterBootRecord)
+            await EraseRigidDiskBlockSectorsAsync(run.CommandHelper, run.PhysicalDrives, run.Path, run.Token);
+        else if (plan.IsDiskPath)
+            await ErasePartitionTablesAsync(run.CommandHelper, run.PhysicalDrives, run.Path, run.Token);
+        run.CompleteStep();
+
+        await run.Run(CreateInitCommand(run));
+    }
+
+    /// <summary>
+    /// Delete partitions from highest number, so partition numbers to delete are not changed by deleting.
+    /// </summary>
+    private async Task DeletePartitionsAsync(PartitionRun run)
+    {
+        foreach (var partitionNumber in run.Plan.DeletePartitionNumbers.OrderByDescending(x => x))
+            await run.Run(CreatePartDelCommand(run, partitionNumber));
+    }
+
+    private async Task ResizeAndMovePartitionsAsync(PartitionRun run)
+    {
+        var plan = run.Plan;
+
+        // shrink partitions before resizing rigid disk block, which frees space at end of it for shrinking it
+        foreach (var resize in run.ShrinkPartitions)
+            await ResizePartitionAsync(run, resize, run.GetNumberAfterDelete(resize.Number), false);
+
+        // expand rigid disk block before moving and adding partitions, which can use space of expanded rigid disk block
+        if (plan.ResizeRdbSize.HasValue && !plan.IsRdbShrunk)
+            await ResizeRdbAsync(run);
+
+        // move partitions in planned order, which can use space of deleted and shrunk partitions
+        foreach (var move in plan.MovePartitions)
+            await MovePartitionAsync(run, move.Number, run.GetNumberAfterDelete(move.Number), move.StartOffset, false);
+
+        // shrink rigid disk block after deleting, shrinking and moving partitions, which frees space at end of it
+        if (plan.ResizeRdbSize.HasValue && plan.IsRdbShrunk)
+            await ResizeRdbAsync(run);
+
+        // expand partitions, which can use space of deleted and moved partitions and expanded rigid disk block
+        foreach (var resize in run.ExpandPartitions)
+            await ResizePartitionAsync(run, resize, run.GetNumberAfterDelete(resize.Number), false);
+    }
+
+    /// <summary>
+    /// Resize partition. Rigid disk block partitions are resized in cylinders, master boot record and guid
+    /// partition table partitions in sectors.
+    /// </summary>
+    private async Task ResizePartitionAsync(PartitionRun run, PlannedPartitionResize resize, int partitionNumber,
+        bool dryRun, bool checkOnly = false)
+    {
+        var title = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}";
+        var size = new Size(resize.Size, Unit.Bytes);
+        if (run.IsRdb)
+        {
+            var rdbCommand = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, partitionNumber, size, null,
+                run.Plan.UseExperimental, dryRun);
+            await run.RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
+            return;
+        }
+
+        var command = new PartResizeCommand(_loggerFactory.CreateLogger<PartResizeCommand>(), run.CommandHelper,
+            run.PhysicalDrives, run.Plan.TableType, run.Path, partitionNumber, size, null, dryRun, checkOnly);
+        await run.RunWithStages(command, x => command.StageChanged += x, title);
+    }
+
+    /// <summary>
+    /// Move partition. Rigid disk block partitions are moved in cylinders, master boot record and guid
+    /// partition table partitions in sectors.
+    /// </summary>
+    private async Task MovePartitionAsync(PartitionRun run, int number, int partitionNumber, long startOffset,
+        bool checkOnly)
+    {
+        var title = $"Move partition #{number}";
+        if (run.IsRdb)
+        {
+            var rdbCommand = new RdbPartMoveCommand(_loggerFactory.CreateLogger<RdbPartMoveCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, partitionNumber,
+                (uint)(startOffset / run.Plan.CylinderSize), checkOnly);
+            await run.RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
+            return;
+        }
+
+        var command = new PartMoveCommand(_loggerFactory.CreateLogger<PartMoveCommand>(), run.CommandHelper,
+            run.PhysicalDrives, run.Plan.TableType, run.Path, partitionNumber, startOffset / run.Plan.CylinderSize,
+            checkOnly);
+        await run.RunWithStages(command, x => command.StageChanged += x, title);
+    }
+
+    private async Task ResizeRdbAsync(PartitionRun run)
+    {
+        await run.Run(new RdbResizeCommand(_loggerFactory.CreateLogger<RdbResizeCommand>(), run.CommandHelper,
+            run.PhysicalDrives, run.Path, new Size(run.Plan.ResizeRdbSize!.Value, Unit.Bytes)));
+    }
+
+    /// <summary>
+    /// Update existing rigid disk block partitions before formatting to format with new block size.
+    /// </summary>
+    private async Task UpdateRdbPartitionsAsync(PartitionRun run)
+    {
+        foreach (var update in run.Plan.UpdatePartitions.OrderBy(x => x.Number))
+        {
+            var partitionNumber = run.GetNumberAfterDelete(update.Number);
+            await run.Run(new RdbPartUpdateCommand(_loggerFactory.CreateLogger<RdbPartUpdateCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, partitionNumber, update.DeviceName ?? string.Empty,
+                string.Empty, (int?)update.Reserved, (int?)update.PreAlloc, (int?)update.Buffers, update.MaxTransfer,
+                update.Mask, update.NoMount, update.Bootable, update.BootPriority, update.FileSystemBlockSize));
+        }
+    }
+
+    /// <summary>
+    /// Export file systems to clone to files, which cloned file systems are added from.
+    /// </summary>
+    private async Task<Dictionary<PlannedFileSystem, string>> ExportCloneFileSystemsAsync(PartitionRun run)
+    {
+        var cloneFileSystemPaths = new Dictionary<PlannedFileSystem, string>();
+        foreach (var fileSystem in run.CloneFileSystems)
+        {
+            var fileSystemPath = System.IO.Path.Combine(GetFileSystemsDirectory(), $"clone-{Guid.NewGuid():N}");
+            await run.Run(new RdbFsExportCommand(_loggerFactory.CreateLogger<RdbFsExportCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, fileSystem.CloneNumber!.Value, fileSystemPath));
+            cloneFileSystemPaths[fileSystem] = fileSystemPath;
+        }
+
+        return cloneFileSystemPaths;
+    }
+
+    /// <summary>
+    /// Update existing file systems by number before deleting file systems changes their numbers.
+    /// </summary>
+    private async Task UpdateRdbFileSystemsAsync(PartitionRun run)
+    {
+        foreach (var update in run.Plan.UpdateFileSystems.OrderBy(x => x.Number))
+        {
+            await run.Run(new RdbFsUpdateCommand(_loggerFactory.CreateLogger<RdbFsUpdateCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, update.Number, update.DosType ?? string.Empty,
+                update.Name ?? string.Empty, update.Path ?? string.Empty, update.Version, update.Revision));
+        }
+    }
+
+    /// <summary>
+    /// Delete file systems from highest number, so file system numbers to delete are not changed by deleting.
+    /// </summary>
+    private async Task DeleteRdbFileSystemsAsync(PartitionRun run)
+    {
+        foreach (var fileSystemNumber in run.Plan.DeleteFileSystemNumbers.OrderByDescending(x => x))
+        {
+            await run.Run(new RdbFsDelCommand(_loggerFactory.CreateLogger<RdbFsDelCommand>(), run.CommandHelper,
+                run.PhysicalDrives, run.Path, fileSystemNumber));
+        }
+    }
+
+    /// <summary>
+    /// Add and import file systems, which replace existing file systems with same dos type. Name and version are
+    /// set after adding, as file system name is set to name of file or name found in media and version is read
+    /// from version string of file system when added.
+    /// </summary>
+    private async Task AddRdbFileSystemsAsync(PartitionRun run,
+        Dictionary<PlannedFileSystem, string> cloneFileSystemPaths)
+    {
+        foreach (var fileSystem in run.Plan.AddFileSystems)
+        {
+            await AddRdbFileSystemAsync(run, fileSystem, cloneFileSystemPaths);
+
+            var fileSystemNumber = await ReadRdbFileSystemNumberAsync(run.CommandHelper, run.PhysicalDrives,
+                run.Path, fileSystem.DosType, run.Token);
+            await run.Run(new RdbFsUpdateCommand(_loggerFactory.CreateLogger<RdbFsUpdateCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, fileSystemNumber, string.Empty, fileSystem.Name,
+                string.Empty, fileSystem.Version, fileSystem.Revision));
+        }
+    }
+
+    /// <summary>
+    /// Add file system by importing it from media, from file exported for clone or from file.
+    /// </summary>
+    private async Task AddRdbFileSystemAsync(PartitionRun run, PlannedFileSystem fileSystem,
+        Dictionary<PlannedFileSystem, string> cloneFileSystemPaths)
+    {
+        if (fileSystem.IsImport)
+        {
+            await ThrowIfFileSystemNotInMediaAsync(run.CommandHelper, fileSystem.Path, fileSystem.Name);
+            await run.Run(new RdbFsImportCommand(_loggerFactory.CreateLogger<RdbFsImportCommand>(),
+                run.CommandHelper, run.PhysicalDrives, run.Path, fileSystem.Path, fileSystem.DosType,
+                fileSystem.Name, _appState.AppDataPath));
+            return;
+        }
+
+        if (cloneFileSystemPaths.TryGetValue(fileSystem, out var clonePath))
+        {
+            try
+            {
+                await run.Run(CreateRdbFsAddCommand(run, clonePath, fileSystem));
+            }
+            finally
+            {
+                System.IO.File.Delete(clonePath);
+            }
+
+            return;
+        }
+
+        await run.Run(CreateRdbFsAddCommand(run, fileSystem.Path, fileSystem));
+    }
+
+    private RdbFsAddCommand CreateRdbFsAddCommand(PartitionRun run, string fileSystemPath,
+        PlannedFileSystem fileSystem) =>
+        new(_loggerFactory.CreateLogger<RdbFsAddCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+            fileSystemPath, fileSystem.DosType, fileSystem.Name, fileSystem.Version, fileSystem.Revision);
+
+    /// <summary>
+    /// Add file systems used by new partitions, which are not already in rigid disk block.
+    /// </summary>
+    private async Task AddMissingRdbFileSystemsAsync(PartitionRun run)
+    {
+        var plan = run.Plan;
+        var existingDosTypes = await ReadRdbDosTypesAsync(run.CommandHelper, run.PhysicalDrives, run.Path,
+            run.Token);
+        foreach (var dosType in run.RdbDosTypes)
+        {
+            if (existingDosTypes.Contains(dosType))
+            {
+                run.CompleteStep();
+                continue;
+            }
+
+            // pfs3aio, smart file system and fast file system are added from media, other file systems
+            // must be added or imported to rigid disk block by plan
+            var (mediaPath, fileSystemName) = dosType switch
+            {
+                "PFS3" or "PDS3" => (plan.Pfs3FileSystemPath, "pfs3aio"),
+                _ when ViewModels.PartitionFileSystems.IsSmartFileSystem(dosType) =>
+                    (plan.SmartFileSystemPath, "SmartFilesystem"),
+                _ when ViewModels.PartitionFileSystems.IsFastFileSystem(dosType) =>
+                    (plan.FastFileSystemPath, "FastFileSystem"),
+                _ => throw new ImagingException(
+                    $"File system with DOS type '{dosType}' not found in Rigid Disk Block. Import a file system with DOS type '{dosType}'")
+            };
+
+            var fileSystemPath = await PrepareRdbFileSystemAsync(run.CommandHelper, mediaPath, fileSystemName,
+                run.Token);
+            await run.Run(new RdbFsAddCommand(_loggerFactory.CreateLogger<RdbFsAddCommand>(), run.CommandHelper,
+                run.PhysicalDrives, run.Path, fileSystemPath, dosType, string.Empty, null, null));
+        }
+    }
+
+    /// <summary>
+    /// Add partitions ordered by start offset.
+    /// </summary>
+    private async Task AddPartitionsAsync(PartitionRun run)
+    {
+        foreach (var partition in run.Plan.AddPartitions.OrderBy(x => x.StartOffset))
+            await run.Run(CreatePartAddCommand(run, partition));
+    }
+
+    /// <summary>
+    /// Format new and existing partitions using partition numbers read from partition table after changes.
+    /// </summary>
+    private async Task FormatPartitionsAsync(PartitionRun run)
+    {
+        var plan = run.Plan;
+        var partitionNumbers = await ReadPartitionNumbersAsync(run.CommandHelper, run.PhysicalDrives, run.Path,
+            plan.TableType, run.Token);
+        foreach (var partition in plan.AddPartitions.Concat(plan.FormatPartitions).OrderBy(x => x.StartOffset))
+        {
+            // PiStorm partitions contain a rigid disk block partitioned by another plan and are not formatted.
+            // partitions with partition types without a supported file system are only added
+            if (partition.IsPiStorm || !partition.Format)
+            {
+                run.CompleteStep();
+                continue;
+            }
+
+            if (!partitionNumbers.TryGetValue(partition.StartOffset, out var partitionNumber))
+            {
+                throw new ImagingException(
+                    $"Partition at offset {partition.StartOffset} not found in partition table after partitioning");
+            }
+
+            await run.Run(CreatePartFormatCommand(run, partition, partitionNumber));
+        }
+    }
+
+    private CommandBase CreateInitCommand(PartitionRun run) => run.Plan.TableType switch
+    {
+        PartitionTableType.MasterBootRecord => new MbrInitCommand(
+            _loggerFactory.CreateLogger<MbrInitCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path),
+        PartitionTableType.GuidPartitionTable => new GptInitCommand(
+            _loggerFactory.CreateLogger<GptInitCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path),
+        PartitionTableType.RigidDiskBlock => new RdbInitCommand(
+            _loggerFactory.CreateLogger<RdbInitCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+            "HstImager", new Size(run.Plan.RdbSize, Unit.Bytes), string.Empty, run.Plan.RdbBlockLo),
+        _ => throw new ImagingException($"Unsupported partition table '{run.Plan.TableType}'")
+    };
+
+    private CommandBase CreatePartDelCommand(PartitionRun run, int partitionNumber) => run.Plan.TableType switch
+    {
+        PartitionTableType.MasterBootRecord => new MbrPartDelCommand(
+            _loggerFactory.CreateLogger<MbrPartDelCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+            partitionNumber),
+        PartitionTableType.GuidPartitionTable => new GptPartDelCommand(
+            _loggerFactory.CreateLogger<GptPartDelCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+            partitionNumber),
+        PartitionTableType.RigidDiskBlock => new RdbPartDelCommand(
+            _loggerFactory.CreateLogger<RdbPartDelCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+            partitionNumber),
+        _ => throw new ImagingException($"Unsupported partition table '{run.Plan.TableType}'")
+    };
+
+    private CommandBase CreatePartAddCommand(PartitionRun run, PlannedPartition partition)
+    {
+        var startSector = partition.StartOffset / 512;
+        var endSector = (partition.StartOffset + partition.Size) / 512 - 1;
+        return run.Plan.TableType switch
+        {
+            PartitionTableType.MasterBootRecord => new MbrPartAddCommand(
+                _loggerFactory.CreateLogger<MbrPartAddCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partition.IsPiStorm
+                    ? nameof(MbrPartType.PiStormRdb)
+                    : string.IsNullOrWhiteSpace(partition.PartitionType)
+                        ? GetMbrPartType(partition.FileSystem)
+                        : partition.PartitionType,
+                new Size(partition.Size, Unit.Bytes), startSector,
+                endSector, partition.Bootable),
+            PartitionTableType.GuidPartitionTable => new GptPartAddCommand(
+                _loggerFactory.CreateLogger<GptPartAddCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partition.IsPiStorm
+                    ? Core.Constants.GuidPartitionTypes.PiStormRdb.ToString()
+                    : string.IsNullOrWhiteSpace(partition.PartitionType)
+                        ? GetGptPartType(partition.FileSystem).ToString()
+                        : partition.PartitionType,
+                partition.IsPiStorm ? Core.Constants.FileSystemNames.PiStormRdb : partition.Label,
+                new Size(partition.Size, Unit.Bytes), startSector, endSector),
+            PartitionTableType.RigidDiskBlock => new RdbPartAddCommand(
+                _loggerFactory.CreateLogger<RdbPartAddCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partition.DeviceName, GetDosType(partition.FileSystem), new Size(partition.Size, Unit.Bytes),
+                partition.RdbProperties.Reserved, partition.RdbProperties.PreAlloc,
+                partition.RdbProperties.Buffers, partition.RdbProperties.MaxTransfer, partition.RdbProperties.Mask,
+                partition.RdbProperties.NoMount, partition.Bootable, partition.RdbProperties.BootPriority,
+                partition.RdbProperties.FileSystemBlockSize, run.Plan.UseExperimental,
+                (uint)(partition.StartOffset / run.Plan.CylinderSize)),
+            _ => throw new ImagingException($"Unsupported partition table '{run.Plan.TableType}'")
+        };
+    }
+
+    private CommandBase CreatePartFormatCommand(PartitionRun run, PlannedPartition partition, int partitionNumber) =>
+        run.Plan.TableType switch
+        {
+            PartitionTableType.MasterBootRecord => new MbrPartFormatCommand(
+                _loggerFactory.CreateLogger<MbrPartFormatCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partitionNumber, partition.Label, GetMbrPartType(partition.FileSystem), partition.ClusterSize),
+            PartitionTableType.GuidPartitionTable => new GptPartFormatCommand(
+                _loggerFactory.CreateLogger<GptPartFormatCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partitionNumber, GetGptPartType(partition.FileSystem), partition.Label, partition.ClusterSize),
+            PartitionTableType.RigidDiskBlock => new RdbPartFormatCommand(
+                _loggerFactory.CreateLogger<RdbPartFormatCommand>(), run.CommandHelper, run.PhysicalDrives, run.Path,
+                partitionNumber, partition.Label, false, string.Empty, string.Empty),
+            _ => throw new ImagingException($"Unsupported partition table '{run.Plan.TableType}'")
+        };
+
+    /// <summary>
+    /// Partition plan being run: path partitioned, partitions and file systems derived from plan, commands run and
+    /// progress reported as steps executed.
+    /// </summary>
+    private sealed class PartitionRun
+    {
+        private readonly IProgress<ProgressModel> _progress;
+        private readonly string? _stage;
+        private readonly int _steps;
+        private int _stepsExecuted;
+
+        public PartitionRun(PartitionPlan plan, string path, ICommandHelper commandHelper,
+            List<IPhysicalDrive> physicalDrives, IProgress<ProgressModel> progress, string? stage,
+            CancellationToken token)
+        {
+            Plan = plan;
+            Path = path;
+            CommandHelper = commandHelper;
+            PhysicalDrives = physicalDrives;
+            Token = token;
+            _progress = progress;
+            _stage = stage;
+
+            IsRdb = plan.TableType == PartitionTableType.RigidDiskBlock;
+            RdbDosTypes = IsRdb
+                ? plan.AddPartitions.Select(x => GetDosType(x.FileSystem)).Distinct().ToList()
+                : [];
+            CloneFileSystems = plan.AddFileSystems.Where(x => x.CloneNumber.HasValue).ToList();
+
+            ShrinkPartitions = plan.ResizePartitions.Where(x => !x.IsExpanded).ToList();
+            ExpandPartitions = plan.ResizePartitions.Where(x => x.IsExpanded).ToList();
+
+            // master boot record and guid partition table partitions to expand are checked before anything is
+            // changed, as file system might not support new size
+            CheckExpandPartitions = IsRdb ? [] : ExpandPartitions;
+
+            // file systems are checked when shrinking and expanding partitions, so only partitions, which aren't
+            // shrunk or expanded, are checked
+            CheckPartitionNumbers = plan.MovePartitions.Select(x => x.Number).Distinct()
+                .Where(x => ShrinkPartitions.All(s => s.Number != x) && CheckExpandPartitions.All(e => e.Number != x))
+                .ToList();
+
+            _steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
+                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
+                     ShrinkPartitions.Count * 2 + ExpandPartitions.Count + CheckExpandPartitions.Count +
+                     CheckPartitionNumbers.Count + plan.MovePartitions.Count +
+                     plan.UpdateFileSystems.Count +
+                     plan.DeleteFileSystemNumbers.Count + plan.AddFileSystems.Count * 2 + RdbDosTypes.Count +
+                     CloneFileSystems.Count +
+                     plan.AddPartitions.Count * 2 + plan.FormatPartitions.Count + 1;
+        }
+
+        public PartitionPlan Plan { get; }
+        public string Path { get; }
+        public ICommandHelper CommandHelper { get; }
+        public List<IPhysicalDrive> PhysicalDrives { get; }
+        public CancellationToken Token { get; }
+        public bool IsRdb { get; }
+        public List<string> RdbDosTypes { get; }
+        public List<PlannedFileSystem> CloneFileSystems { get; }
+        public List<PlannedPartitionResize> ShrinkPartitions { get; }
+        public List<PlannedPartitionResize> ExpandPartitions { get; }
+        public List<PlannedPartitionResize> CheckExpandPartitions { get; }
+        public List<int> CheckPartitionNumbers { get; }
+
+        /// <summary>
+        /// Partition numbers after deleting partitions, which decrease numbers of partitions after them.
+        /// </summary>
+        public int GetNumberAfterDelete(int number) => number - Plan.DeletePartitionNumbers.Count(x => x < number);
+
+        public void ReportStep() => _progress.Report(new ProgressModel
         {
             Title = "Partitioning",
-            Stage = stage,
-            PercentComplete = Math.Min(100, Math.Round(100d / steps * stepsExecuted))
+            Stage = _stage,
+            PercentComplete = Math.Min(100, Math.Round(100d / _steps * _stepsExecuted))
         });
 
-        async Task Run(CommandBase command)
+        public void CompleteStep()
         {
-            token.ThrowIfCancellationRequested();
-            ThrowIfFaulted(await command.Execute(token));
-            stepsExecuted++;
+            _stepsExecuted++;
             ReportStep();
         }
 
-        // partition numbers after deleting partitions, which decrease numbers of partitions after them
-        int GetNumberAfterDelete(int number) => number - plan.DeletePartitionNumbers.Count(x => x < number);
+        public void Complete()
+        {
+            _stepsExecuted = _steps;
+            ReportStep();
+        }
 
-        // move and resize report stages and data processed, which is shown as progress within their step
-        async Task RunWithStages(CommandBase command, Action<EventHandler<string>> addStageChanged, string title)
+        public async Task Run(CommandBase command)
+        {
+            Token.ThrowIfCancellationRequested();
+            ThrowIfFaulted(await command.Execute(Token));
+            CompleteStep();
+        }
+
+        /// <summary>
+        /// Run command, which reports stages and data processed, which is shown as progress within its step.
+        /// Used by move and resize commands.
+        /// </summary>
+        public async Task RunWithStages(CommandBase command, Action<EventHandler<string>> addStageChanged,
+            string title)
         {
             var commandStage = title;
             addStageChanged((_, message) =>
             {
                 commandStage = $"{title}: {message}";
-                progress.Report(new ProgressModel
+                _progress.Report(new ProgressModel
                 {
                     Title = "Partitioning",
                     Stage = commandStage,
@@ -280,319 +754,11 @@ public class ImagingService : IImagingService
             {
                 var progressModel = MapProgress("Partitioning", args, commandStage);
                 progressModel.PercentComplete =
-                    Math.Min(99.9, 100d / steps * (stepsExecuted + args.PercentComplete / 100));
-                progress.Report(progressModel);
+                    Math.Min(99.9, 100d / _steps * (_stepsExecuted + args.PercentComplete / 100));
+                _progress.Report(progressModel);
             };
             await Run(command);
         }
-
-        // rigid disk block partitions are resized and moved in cylinders, master boot record and guid partition table
-        // partitions in sectors
-        async Task ResizePartition(PlannedPartitionResize resize, int partitionNumber, bool dryRun,
-            bool checkOnly = false)
-        {
-            var title = $"{(resize.IsExpanded ? "Expand" : "Shrink")} partition #{resize.Number}";
-            var size = new Size(resize.Size, Unit.Bytes);
-            if (isRdb)
-            {
-                var rdbCommand = new RdbPartResizeCommand(_loggerFactory.CreateLogger<RdbPartResizeCommand>(),
-                    commandHelper, physicalDrives, path, partitionNumber, size, null, plan.UseExperimental, dryRun);
-                await RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
-                return;
-            }
-
-            var command = new PartResizeCommand(_loggerFactory.CreateLogger<PartResizeCommand>(), commandHelper,
-                physicalDrives, plan.TableType, path, partitionNumber, size, null, dryRun, checkOnly);
-            await RunWithStages(command, x => command.StageChanged += x, title);
-        }
-
-        async Task MovePartition(int number, int partitionNumber, long startOffset, bool checkOnly)
-        {
-            var title = $"Move partition #{number}";
-            if (isRdb)
-            {
-                var rdbCommand = new RdbPartMoveCommand(_loggerFactory.CreateLogger<RdbPartMoveCommand>(),
-                    commandHelper, physicalDrives, path, partitionNumber, (uint)(startOffset / plan.CylinderSize),
-                    checkOnly);
-                await RunWithStages(rdbCommand, x => rdbCommand.StageChanged += x, title);
-                return;
-            }
-
-            var command = new PartMoveCommand(_loggerFactory.CreateLogger<PartMoveCommand>(), commandHelper,
-                physicalDrives, plan.TableType, path, partitionNumber, startOffset / plan.CylinderSize, checkOnly);
-            await RunWithStages(command, x => command.StageChanged += x, title);
-        }
-
-        async Task ResizeRdb()
-        {
-            await Run(new RdbResizeCommand(_loggerFactory.CreateLogger<RdbResizeCommand>(), commandHelper,
-                physicalDrives, path, new Size(plan.ResizeRdbSize!.Value, Unit.Bytes)));
-        }
-
-        ReportStep();
-
-        // check all partitions can be shrunk before anything is changed, as files might not fit in new size
-        foreach (var resize in shrinkPartitions)
-            await ResizePartition(resize, resize.Number, true);
-
-        // check file systems of partitions to expand support new size before anything is changed. space for new size
-        // isn't checked, as it can be used by partitions, which are deleted, shrunk or moved first
-        foreach (var resize in checkExpandPartitions)
-            await ResizePartition(resize, resize.Number, false, true);
-
-        // check file systems of all partitions to move before anything is changed
-        foreach (var number in checkPartitionNumbers)
-            await MovePartition(number, number, 0, true);
-
-        // initialize partition table
-        if (plan.Initialize)
-        {
-            // erase partition tables for whole disk, a part of it like a PiStorm disk only has rigid disk block.
-            // keeping master boot record for a hybrid disk only erases sectors rigid disk block can be written to
-            if (plan.KeepMasterBootRecord)
-                await EraseRigidDiskBlockSectorsAsync(commandHelper, physicalDrives, path, token);
-            else if (plan.IsDiskPath)
-                await ErasePartitionTablesAsync(commandHelper, physicalDrives, path, token);
-            stepsExecuted++;
-            ReportStep();
-
-            await Run(plan.TableType switch
-            {
-                PartitionTableType.MasterBootRecord => new MbrInitCommand(
-                    _loggerFactory.CreateLogger<MbrInitCommand>(), commandHelper, physicalDrives, path),
-                PartitionTableType.GuidPartitionTable => new GptInitCommand(
-                    _loggerFactory.CreateLogger<GptInitCommand>(), commandHelper, physicalDrives, path),
-                PartitionTableType.RigidDiskBlock => new RdbInitCommand(
-                    _loggerFactory.CreateLogger<RdbInitCommand>(), commandHelper, physicalDrives, path,
-                    "HstImager", new Size(plan.RdbSize, Unit.Bytes), string.Empty, plan.RdbBlockLo),
-                _ => throw new ImagingException($"Unsupported partition table '{plan.TableType}'")
-            });
-        }
-
-        // delete partitions from highest number, so partition numbers to delete are not changed by deleting
-        foreach (var partitionNumber in plan.DeletePartitionNumbers.OrderByDescending(x => x))
-        {
-            await Run(plan.TableType switch
-            {
-                PartitionTableType.MasterBootRecord => new MbrPartDelCommand(
-                    _loggerFactory.CreateLogger<MbrPartDelCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber),
-                PartitionTableType.GuidPartitionTable => new GptPartDelCommand(
-                    _loggerFactory.CreateLogger<GptPartDelCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber),
-                PartitionTableType.RigidDiskBlock => new RdbPartDelCommand(
-                    _loggerFactory.CreateLogger<RdbPartDelCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber),
-                _ => throw new ImagingException($"Unsupported partition table '{plan.TableType}'")
-            });
-        }
-
-        // shrink partitions before resizing rigid disk block, which frees space at end of it for shrinking it
-        foreach (var resize in shrinkPartitions)
-            await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
-
-        // expand rigid disk block before moving and adding partitions, which can use space of expanded rigid disk block
-        if (plan.ResizeRdbSize.HasValue && !plan.IsRdbShrunk)
-            await ResizeRdb();
-
-        // move partitions in planned order, which can use space of deleted and shrunk partitions
-        foreach (var move in plan.MovePartitions)
-            await MovePartition(move.Number, GetNumberAfterDelete(move.Number), move.StartOffset, false);
-
-        // shrink rigid disk block after deleting, shrinking and moving partitions, which frees space at end of it
-        if (plan.ResizeRdbSize.HasValue && plan.IsRdbShrunk)
-            await ResizeRdb();
-
-        // expand partitions, which can use space of deleted and moved partitions and expanded rigid disk block
-        foreach (var resize in expandPartitions)
-            await ResizePartition(resize, GetNumberAfterDelete(resize.Number), false);
-
-        // update existing rigid disk block partitions before formatting to format with new block size
-        foreach (var update in plan.UpdatePartitions.OrderBy(x => x.Number))
-        {
-            var partitionNumber = GetNumberAfterDelete(update.Number);
-            await Run(new RdbPartUpdateCommand(_loggerFactory.CreateLogger<RdbPartUpdateCommand>(), commandHelper,
-                physicalDrives, path, partitionNumber, update.DeviceName ?? string.Empty, string.Empty,
-                (int?)update.Reserved, (int?)update.PreAlloc, (int?)update.Buffers, update.MaxTransfer, update.Mask,
-                update.NoMount, update.Bootable, update.BootPriority, update.FileSystemBlockSize));
-        }
-
-        // export file systems to clone before existing file systems are updated or deleted, which changes their
-        // numbers and data. cloned file systems are added from exported files
-        var cloneFileSystemPaths = new Dictionary<PlannedFileSystem, string>();
-        foreach (var fileSystem in cloneFileSystems)
-        {
-            var fileSystemPath = System.IO.Path.Combine(GetFileSystemsDirectory(), $"clone-{Guid.NewGuid():N}");
-            await Run(new RdbFsExportCommand(_loggerFactory.CreateLogger<RdbFsExportCommand>(), commandHelper,
-                physicalDrives, path, fileSystem.CloneNumber!.Value, fileSystemPath));
-            cloneFileSystemPaths[fileSystem] = fileSystemPath;
-        }
-
-        // update existing file systems by number before deleting file systems changes their numbers
-        foreach (var update in plan.UpdateFileSystems.OrderBy(x => x.Number))
-        {
-            await Run(new RdbFsUpdateCommand(_loggerFactory.CreateLogger<RdbFsUpdateCommand>(), commandHelper,
-                physicalDrives, path, update.Number, update.DosType ?? string.Empty, update.Name ?? string.Empty,
-                update.Path ?? string.Empty, update.Version, update.Revision));
-        }
-
-        // delete file systems from highest number, so file system numbers to delete are not changed by deleting
-        foreach (var fileSystemNumber in plan.DeleteFileSystemNumbers.OrderByDescending(x => x))
-        {
-            await Run(new RdbFsDelCommand(_loggerFactory.CreateLogger<RdbFsDelCommand>(), commandHelper,
-                physicalDrives, path, fileSystemNumber));
-        }
-
-        // add and import file systems, which replace existing file systems with same dos type. name and version are
-        // set after adding, as file system name is set to name of file or name found in media and version is read
-        // from version string of file system when added
-        foreach (var fileSystem in plan.AddFileSystems)
-        {
-            if (fileSystem.IsImport)
-            {
-                await ThrowIfFileSystemNotInMediaAsync(commandHelper, fileSystem.Path, fileSystem.Name);
-                await Run(new RdbFsImportCommand(_loggerFactory.CreateLogger<RdbFsImportCommand>(), commandHelper,
-                    physicalDrives, path, fileSystem.Path, fileSystem.DosType, fileSystem.Name,
-                    _appState.AppDataPath));
-            }
-            else if (cloneFileSystemPaths.TryGetValue(fileSystem, out var clonePath))
-            {
-                try
-                {
-                    await Run(new RdbFsAddCommand(_loggerFactory.CreateLogger<RdbFsAddCommand>(), commandHelper,
-                        physicalDrives, path, clonePath, fileSystem.DosType, fileSystem.Name, fileSystem.Version,
-                        fileSystem.Revision));
-                }
-                finally
-                {
-                    System.IO.File.Delete(clonePath);
-                }
-            }
-            else
-            {
-                await Run(new RdbFsAddCommand(_loggerFactory.CreateLogger<RdbFsAddCommand>(), commandHelper,
-                    physicalDrives, path, fileSystem.Path, fileSystem.DosType, fileSystem.Name, fileSystem.Version,
-                    fileSystem.Revision));
-            }
-
-            var fileSystemNumber = await ReadRdbFileSystemNumberAsync(commandHelper, physicalDrives, path,
-                fileSystem.DosType, token);
-            await Run(new RdbFsUpdateCommand(_loggerFactory.CreateLogger<RdbFsUpdateCommand>(), commandHelper,
-                physicalDrives, path, fileSystemNumber, string.Empty, fileSystem.Name, string.Empty, fileSystem.Version,
-                fileSystem.Revision));
-        }
-
-        // add file systems used by new partitions, which are not already in rigid disk block
-        if (isRdb)
-        {
-            var existingDosTypes = await ReadRdbDosTypesAsync(commandHelper, physicalDrives, path, token);
-            foreach (var dosType in rdbDosTypes)
-            {
-                if (!existingDosTypes.Contains(dosType))
-                {
-                    // pfs3aio, smart file system and fast file system are added from media, other file systems
-                    // must be added or imported to rigid disk block by plan
-                    var (mediaPath, fileSystemName) = dosType switch
-                    {
-                        "PFS3" or "PDS3" => (plan.Pfs3FileSystemPath, "pfs3aio"),
-                        _ when ViewModels.PartitionFileSystems.IsSmartFileSystem(dosType) =>
-                            (plan.SmartFileSystemPath, "SmartFilesystem"),
-                        _ when ViewModels.PartitionFileSystems.IsFastFileSystem(dosType) =>
-                            (plan.FastFileSystemPath, "FastFileSystem"),
-                        _ => throw new ImagingException(
-                            $"File system with DOS type '{dosType}' not found in Rigid Disk Block. Import a file system with DOS type '{dosType}'")
-                    };
-
-                    var fileSystemPath = await PrepareRdbFileSystemAsync(commandHelper, mediaPath, fileSystemName,
-                        token);
-                    await Run(new RdbFsAddCommand(_loggerFactory.CreateLogger<RdbFsAddCommand>(), commandHelper,
-                        physicalDrives, path, fileSystemPath, dosType, string.Empty, null, null));
-                }
-                else
-                {
-                    stepsExecuted++;
-                    ReportStep();
-                }
-            }
-        }
-
-        // add partitions ordered by start offset
-        foreach (var partition in plan.AddPartitions.OrderBy(x => x.StartOffset))
-        {
-            var startSector = partition.StartOffset / 512;
-            var endSector = (partition.StartOffset + partition.Size) / 512 - 1;
-            await Run(plan.TableType switch
-            {
-                PartitionTableType.MasterBootRecord => new MbrPartAddCommand(
-                    _loggerFactory.CreateLogger<MbrPartAddCommand>(), commandHelper, physicalDrives, path,
-                    partition.IsPiStorm
-                        ? nameof(MbrPartType.PiStormRdb)
-                        : string.IsNullOrWhiteSpace(partition.PartitionType)
-                            ? GetMbrPartType(partition.FileSystem)
-                            : partition.PartitionType,
-                    new Size(partition.Size, Unit.Bytes), startSector,
-                    endSector, partition.Bootable),
-                PartitionTableType.GuidPartitionTable => new GptPartAddCommand(
-                    _loggerFactory.CreateLogger<GptPartAddCommand>(), commandHelper, physicalDrives, path,
-                    partition.IsPiStorm
-                        ? Core.Constants.GuidPartitionTypes.PiStormRdb.ToString()
-                        : string.IsNullOrWhiteSpace(partition.PartitionType)
-                            ? GetGptPartType(partition.FileSystem).ToString()
-                            : partition.PartitionType,
-                    partition.IsPiStorm ? Core.Constants.FileSystemNames.PiStormRdb : partition.Label,
-                    new Size(partition.Size, Unit.Bytes), startSector, endSector),
-                PartitionTableType.RigidDiskBlock => new RdbPartAddCommand(
-                    _loggerFactory.CreateLogger<RdbPartAddCommand>(), commandHelper, physicalDrives, path,
-                    partition.DeviceName, GetDosType(partition.FileSystem), new Size(partition.Size, Unit.Bytes),
-                    partition.RdbProperties.Reserved, partition.RdbProperties.PreAlloc,
-                    partition.RdbProperties.Buffers, partition.RdbProperties.MaxTransfer, partition.RdbProperties.Mask,
-                    partition.RdbProperties.NoMount, partition.Bootable, partition.RdbProperties.BootPriority,
-                    partition.RdbProperties.FileSystemBlockSize, plan.UseExperimental,
-                    (uint)(partition.StartOffset / plan.CylinderSize)),
-                _ => throw new ImagingException($"Unsupported partition table '{plan.TableType}'")
-            });
-        }
-
-        // format new and existing partitions using partition numbers read from partition table after changes
-        var partitionNumbers = await ReadPartitionNumbersAsync(commandHelper, physicalDrives, path,
-            plan.TableType, token);
-        foreach (var partition in plan.AddPartitions.Concat(plan.FormatPartitions).OrderBy(x => x.StartOffset))
-        {
-            // PiStorm partitions contain a rigid disk block partitioned by another plan and are not formatted.
-            // partitions with partition types without a supported file system are only added
-            if (partition.IsPiStorm || !partition.Format)
-            {
-                stepsExecuted++;
-                ReportStep();
-                continue;
-            }
-
-            if (!partitionNumbers.TryGetValue(partition.StartOffset, out var partitionNumber))
-            {
-                throw new ImagingException(
-                    $"Partition at offset {partition.StartOffset} not found in partition table after partitioning");
-            }
-
-            await Run(plan.TableType switch
-            {
-                PartitionTableType.MasterBootRecord => new MbrPartFormatCommand(
-                    _loggerFactory.CreateLogger<MbrPartFormatCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber, partition.Label, GetMbrPartType(partition.FileSystem), partition.ClusterSize),
-                PartitionTableType.GuidPartitionTable => new GptPartFormatCommand(
-                    _loggerFactory.CreateLogger<GptPartFormatCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber, GetGptPartType(partition.FileSystem), partition.Label, partition.ClusterSize),
-                PartitionTableType.RigidDiskBlock => new RdbPartFormatCommand(
-                    _loggerFactory.CreateLogger<RdbPartFormatCommand>(), commandHelper, physicalDrives, path,
-                    partitionNumber, partition.Label, false, string.Empty, string.Empty),
-                _ => throw new ImagingException($"Unsupported partition table '{plan.TableType}'")
-            });
-        }
-
-        if (physicalDrives.Any(x => plan.Path.StartsWith(x.Path, StringComparison.OrdinalIgnoreCase)))
-            await commandHelper.RescanPhysicalDrives();
-
-        stepsExecuted = steps;
-        ReportStep();
     }
 
     public async Task ExportRdbFileSystemAsync(string path, bool byteswap, int fileSystemNumber, string outputPath,
