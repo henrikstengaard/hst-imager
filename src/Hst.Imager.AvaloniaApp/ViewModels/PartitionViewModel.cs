@@ -233,9 +233,9 @@ public class PartitionViewModel : ViewModelBase
             return new PartitionTableSummary
             {
                 Name = x.IsDiskPath ? name : $"PiStorm {name} in {x.ContainerName}",
-                Abbreviation = PartitionLayout.GetTableTypeAbbreviation(layout.TableType),
+                Abbreviation = PartitionTableNames.GetAbbreviation(layout.TableType),
                 SizeText = MediaOptions.FormatBytes(layout.TableSize),
-                Color = PartitionLayout.GetTableTypeColor(layout.TableType)
+                Color = PartitionTableNames.GetColor(layout.TableType)
             };
         })
         .ToList();
@@ -441,7 +441,7 @@ public class PartitionViewModel : ViewModelBase
     /// File system in rigid disk block with dos type of selected new rigid disk block partition.
     /// </summary>
     public RdbFileSystemEntry? SelectedPartitionFileSystem => ShowRdbFileSystem
-        ? _layout?.FindFileSystem(_selectedPartition!.PartitionType)
+        ? _layout?.FileSystems.Find(_selectedPartition!.PartitionType)
         : null;
 
     /// <summary>
@@ -483,7 +483,7 @@ public class PartitionViewModel : ViewModelBase
                 return fileSystem.Source switch
                 {
                     RdbFileSystemSource.Existing =>
-                        $"Partition uses file system {PartitionLayout.FormatFileSystemName(fileSystem)} with DOS type {dosType}.",
+                        $"Partition uses file system {RdbFileSystems.FormatName(fileSystem)} with DOS type {dosType}.",
                     RdbFileSystemSource.Media =>
                         $"File system with DOS type {dosType} is imported from media '{fileSystem.Path}' to Rigid Disk Block, when applied.",
                     RdbFileSystemSource.Clone =>
@@ -1160,7 +1160,7 @@ public class PartitionViewModel : ViewModelBase
     private async Task<bool> ShowPartitionDialogAsync(PartitionLayout layout, PartitionEntryViewModel partition)
     {
         if (partition is { IsNew: true, IsRdb: true })
-            partition.PartitionTypeOptions = layout.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
+            partition.PartitionTypeOptions = layout.FileSystems.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
 
         _dialogFileSystems.Clear();
         bool ok;
@@ -1174,7 +1174,7 @@ public class PartitionViewModel : ViewModelBase
                 StringComparison.OrdinalIgnoreCase)).ToList();
             _dialogFileSystems.Clear();
             foreach (var fileSystem in unused)
-                layout.RemoveFileSystem(fileSystem);
+                layout.FileSystems.Remove(fileSystem);
         }
 
         return ok;
@@ -1197,7 +1197,7 @@ public class PartitionViewModel : ViewModelBase
             ])
             : await _dialogService.ShowOpenFileDialogAsync("Select file system file",
                 [new FileFilterItem { Name = "All files", Extensions = ["*"] }]);
-        if (path == null || layout.FindFileSystem(partition.PartitionType) != null)
+        if (path == null || layout.FileSystems.Find(partition.PartitionType) != null)
             return;
 
         var fileSystem = new RdbFileSystemEntry(fromMedia ? RdbFileSystemSource.Media : RdbFileSystemSource.File)
@@ -1208,8 +1208,8 @@ public class PartitionViewModel : ViewModelBase
         };
         fileSystem.PropertyChanged += (_, _) => UpdatePending();
         _dialogFileSystems.Add(fileSystem);
-        layout.AddFileSystem(fileSystem);
-        partition.PartitionTypeOptions = layout.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
+        layout.FileSystems.Add(fileSystem);
+        partition.PartitionTypeOptions = layout.FileSystems.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
     }
 
     private void RemoveImportedFileSystem()
@@ -1218,8 +1218,8 @@ public class PartitionViewModel : ViewModelBase
             !_dialogFileSystems.Remove(fileSystem))
             return;
 
-        _layout.RemoveFileSystem(fileSystem);
-        _selectedPartition.PartitionTypeOptions = _layout.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
+        _layout.FileSystems.Remove(fileSystem);
+        _selectedPartition.PartitionTypeOptions = _layout.FileSystems.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
     }
 
     /// <summary>
@@ -1478,7 +1478,7 @@ public class PartitionViewModel : ViewModelBase
     private IEnumerable<string> GetMissingDosTypes() => RdbLayouts
         .SelectMany(layout => layout.Partitions.Where(x => x.IsNew)
             .Select(x => x.FileSystem.ToUpperInvariant())
-            .Where(x => !layout.FileSystemDosTypes.Contains(x)))
+            .Where(x => !layout.FileSystems.DosTypes.Contains(x)))
         .Distinct();
 
     private void UpdatePending()
@@ -1631,7 +1631,7 @@ public class PartitionViewModel : ViewModelBase
 
         var newDosTypes = layout.FileSystems.Where(x => x.IsNew).Select(x => x.DosType)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var fileSystem in layout.DeletedFileSystems)
+        foreach (var fileSystem in layout.FileSystems.Deleted)
             operations.Add(newDosTypes.Contains(fileSystem.OriginalDosType)
                 ? $"Replace {layout.TableTypeName} file system #{fileSystem.Number} ({fileSystem.OriginalDosType}) '{fileSystem.OriginalName}' with new file system{location}"
                 : $"Delete {layout.TableTypeName} file system #{fileSystem.Number} ({fileSystem.OriginalDosType}) '{fileSystem.OriginalName}'{location}");
@@ -1693,7 +1693,7 @@ public class PartitionViewModel : ViewModelBase
                                                               !PartitionFileSystems.IsPfs3(x.FileSystem) &&
                                                               !PartitionFileSystems.IsSmartFileSystem(x.FileSystem) &&
                                                               !PartitionFileSystems.IsFastFileSystem(x.FileSystem) &&
-                                                              layout.FindFileSystem(x.PartitionType) == null))
+                                                              layout.FileSystems.Find(x.PartitionType) == null))
             errors.Add(
                 $"File system with DOS type {PartitionFileSystems.FormatDosType(partition.PartitionType)} is required for partition {partition.DeviceName}. Import it in partition dialog or file systems dialog{location}");
 
@@ -1744,7 +1744,7 @@ public class PartitionViewModel : ViewModelBase
 
     private PartitionPlan BuildPlan(DiskPartitionTable table)
     {
-        var plan = table.Layout.CreatePlan(table.Path);
+        var plan = PartitionPlanBuilder.Create(table.Layout, table.Path);
         plan.IsDiskPath = table.IsDiskPath;
         plan.ContainerStartOffset = table.IsInNewPartition ? table.Container!.Start : null;
         plan.ContainerTableType = table.ContainerTableType;

@@ -473,7 +473,7 @@ public class PartitionLayoutBar : Control
             var x0 = ToX(start);
             var x1 = Math.Max(ToX(end), x0 + MinSegmentWidth);
             var rect = new Rect(x0, 0, x1 - x0, TableBandHeight - 2);
-            context.FillRectangle(new SolidColorBrush(Color.Parse(PartitionLayout.GetTableTypeColor(layout.TableType))),
+            context.FillRectangle(new SolidColorBrush(Color.Parse(PartitionTableNames.GetColor(layout.TableType))),
                 rect);
             DrawTableName(context, layout, rect, $", {MediaOptions.FormatBytes(layout.TableSize)}");
         }
@@ -490,7 +490,7 @@ public class PartitionLayoutBar : Control
         if (header.Width <= 0)
             return;
 
-        context.FillRectangle(new SolidColorBrush(Color.Parse(PartitionLayout.GetTableTypeColor(layout.TableType))),
+        context.FillRectangle(new SolidColorBrush(Color.Parse(PartitionTableNames.GetColor(layout.TableType))),
             header);
         DrawTableName(context, layout, header, $" in {segment.Name}, {segment.SizeText}");
     }
@@ -505,7 +505,7 @@ public class PartitionLayoutBar : Control
             ? $"{layout.TableTypeName}{(layout.IsInitialize ? " (new)" : string.Empty)}"
             : "No partition table";
         var abbreviation = layout.HasPartitionTable
-            ? PartitionLayout.GetTableTypeAbbreviation(layout.TableType)
+            ? PartitionTableNames.GetAbbreviation(layout.TableType)
             : string.Empty;
 
         var text = new[] { name + suffix, name, abbreviation }

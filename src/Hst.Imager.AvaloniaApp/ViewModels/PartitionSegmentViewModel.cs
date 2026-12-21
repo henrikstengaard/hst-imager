@@ -41,8 +41,8 @@ public class PartitionSegmentViewModel
 
         // reserved areas belong to another partition table
         var tableType = IsReserved ? reserved!.TableType : layout.TableType;
-        TableType = PartitionLayout.GetTableTypeAbbreviation(tableType);
-        TableColor = PartitionLayout.GetTableTypeColor(tableType);
+        TableType = PartitionTableNames.GetAbbreviation(tableType);
+        TableColor = PartitionTableNames.GetColor(tableType);
 
         // start and end in sectors from start of disk, so partition tables in partitions like PiStorm rigid disk
         // blocks use same sectors as partition table of disk. rigid disk block segments also show start and end in

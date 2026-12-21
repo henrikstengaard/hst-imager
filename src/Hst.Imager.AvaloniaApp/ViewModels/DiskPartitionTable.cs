@@ -72,6 +72,6 @@ public record DiskPartitionTable(PartitionLayout Layout, string Path)
     public string ContainerName => Container == null
         ? string.Empty
         : Container.IsNew
-            ? $"new {PartitionLayout.FormatTableTypeName(ContainerTableType)} PiStorm partition"
-            : $"{PartitionLayout.FormatTableTypeName(ContainerTableType)} partition #{Container.Number}";
+            ? $"new {PartitionTableNames.GetName(ContainerTableType)} PiStorm partition"
+            : $"{PartitionTableNames.GetName(ContainerTableType)} partition #{Container.Number}";
 }
