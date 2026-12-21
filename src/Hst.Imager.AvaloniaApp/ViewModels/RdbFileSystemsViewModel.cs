@@ -56,7 +56,7 @@ public class RdbFileSystemsViewModel : ViewModelBase
         _dialogService = dialogService;
         _imagingService = imagingService;
         _export = export;
-        _deletedFileSystems = layout.DeletedFileSystems.Select(x => x.Clone()).ToList();
+        _deletedFileSystems = layout.FileSystems.Deleted.Select(x => x.Clone()).ToList();
         FileSystems = new ObservableCollection<RdbFileSystemEntry>(layout.FileSystems.Select(x => x.Clone()));
         foreach (var fileSystem in FileSystems)
             fileSystem.PropertyChanged += OnFileSystemPropertyChanged;
@@ -179,7 +179,7 @@ public class RdbFileSystemsViewModel : ViewModelBase
     /// <summary>
     /// Set edited file systems as pending operations of rigid disk block layout.
     /// </summary>
-    public void Apply() => _layout.SetFileSystems(FileSystems, _deletedFileSystems);
+    public void Apply() => _layout.FileSystems.Set(FileSystems, _deletedFileSystems);
 
     private async Task AddFromFileAsync()
     {

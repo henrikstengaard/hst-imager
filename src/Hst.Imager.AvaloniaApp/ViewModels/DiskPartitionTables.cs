@@ -68,7 +68,7 @@ public static class DiskPartitionTables
                 {
                     // disk is still partitioned without PiStorm disk, which can't be read
                     onError?.Invoke(
-                        $"Failed to read PiStorm Rigid Disk Block in {PartitionLayout.FormatTableTypeName(containerLayout.TableType)} partition #{part.PartitionNumber}: {ex.Message}");
+                        $"Failed to read PiStorm Rigid Disk Block in {PartitionTableNames.GetName(containerLayout.TableType)} partition #{part.PartitionNumber}: {ex.Message}");
                     continue;
                 }
 

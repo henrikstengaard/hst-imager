@@ -743,7 +743,7 @@ public class MediaSelectionViewModel : ViewModelBase
 
         foreach (var tableType in new[] { PartitionTableType.MasterBootRecord, PartitionTableType.GuidPartitionTable })
         {
-            var tableName = PartitionLayout.GetTableTypeAbbreviation(tableType);
+            var tableName = PartitionTableNames.GetAbbreviation(tableType);
             options.AddRange(DiskPartitionTables.GetPiStormParts(media, tableType)
                 .Select(part => new SelectOption
                 {
