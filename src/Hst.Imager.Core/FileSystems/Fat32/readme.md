@@ -2,6 +2,8 @@
 
 FAT32 directory contains classes to format partitions with FAT32 file system.
 
+For the on-disk layout of FAT12, FAT16 and FAT32 (boot sector, BPB, file allocation table and calculations), see [fat-file-system.md](fat-file-system.md).
+
 ## Blocks
 
 FAT32 uses following blocks.
