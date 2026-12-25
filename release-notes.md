@@ -1,5 +1,18 @@
 # Release notes
 
+## v2.2
+
+Hst Imager Gui:
+- Add changing volume name of existing partitions without formatting them to partition page for FAT12/16/32, exFAT, NTFS and ext2/3/4 file systems in Master Boot Record and Guid Partition Table and DOS\0-7, PFS3 and SFS0 file systems in Rigid Disk Block.
+- Add changing file system of existing Rigid Disk Block partitions to partition page, when they are formatted.
+- Fix optimize replacing image file and opening image files failing, when other processes like antivirus or search indexers have them open.
+
+Hst Imager console:
+- Add mbr part label, gpt part label and rdb part label commands to change volume name of a partition without formatting it.
+- Fix optimize replacing image file and opening image files failing, when other processes like antivirus or search indexers have them open.
+- Fix log messages and progress being written multiple times, when running scripts with multiple commands.
+- Fix sizes with tb unit not being accepted.
+
 ## v2.1
 
 Hst Imager Gui:
@@ -28,7 +41,6 @@ Hst Imager Gui:
 - Add scanning, repairing and salvaging ext2, ext3 and ext4 file systems in Master Boot Record and Guid Partition Table partitions to recovery page. Repair isn't done, if journal needs recovery, and blocks used by more than one inode are reported, but not repaired. Full scan and full repair of a disk also scans and repairs ext2, ext3 and ext4 file systems. ext2, ext3 and ext4 file systems are salvaged as plain directories and files.
 - Rename blank page to create page.
 - Add Auto UAE metadata to salvage in recovery page, which is the new default, using the type already used in the output directory or UAEFSDB, if none is used.
-- Add changing volume name of existing partitions without formatting them to partition page for FAT12/16/32, exFAT, NTFS and ext2/3/4 file systems in Master Boot Record and Guid Partition Table and DOS\0-7, PFS3 and SFS0 file systems in Rigid Disk Block.
 
 Hst Imager console:
 - Add create disk command to create a disk image file, which replaces blank command. Blank command is obsolete, logs a warning and will be removed in a future release.
@@ -67,7 +79,6 @@ Hst Imager console:
 - Add Auto UAE metadata to fs copy command, which is the new default. Auto reads both UAEFSDB and UAE metafiles from local directories and writes the type already used in each local destination directory, UAEFSDB if none is used. New directories use the same type as their parent directory.
 - Add Auto UAE metadata to fs move, fs extract and recovery fs salvage commands, which is the new default. Move and extract write the type already used in each local destination directory, UAEFSDB if none is used. Salvage writes the type already used in the output directory, UAEFSDB if none is used.
 - Add Auto UAE metadata to fs attrib command setting Amiga protection bits, if local directory already has UAE metadata, and writing the type already used. Default for fs attrib is still None.
-- Add mbr part label, gpt part label and rdb part label commands to change volume name of a partition without formatting it.
 
 ## v1.0
 
