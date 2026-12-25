@@ -433,9 +433,10 @@ public class PartitionViewModel : ViewModelBase
     // ─── Rigid disk block file system of partition ────────────────────────────
 
     /// <summary>
-    /// File system is shown in partition dialog for new rigid disk block partitions.
+    /// File system is shown in partition dialog for new rigid disk block partitions and existing rigid disk block
+    /// partitions formatted with another dos type.
     /// </summary>
-    public bool ShowRdbFileSystem => _selectedPartition is { IsNew: true, IsRdb: true };
+    public bool ShowRdbFileSystem => _selectedPartition is { IsNew: true, IsRdb: true } or { IsRdbDosTypeChanged: true };
 
     /// <summary>
     /// File system in rigid disk block with dos type of selected new rigid disk block partition.
@@ -598,7 +599,13 @@ public class PartitionViewModel : ViewModelBase
     public bool ShowSmartFileSystemPath => NeedsSmartFileSystem && !_downloadSmartFileSystem;
     public bool ShowAmigaFileSystems => RdbLayouts.Any();
     public bool ShowUseExperimental => RdbLayouts.Any(layout =>
-        layout.Partitions.Any(x => (x.IsNew && PartitionFileSystems.IsPfs3(x.FileSystem)) || IsExpandedPfs3(x)));
+        layout.Partitions.Any(x => IsNewPfs3(x) || IsExpandedPfs3(x)));
+
+    /// <summary>
+    /// Partition is a new PFS3 partition or an existing partition formatted with PFS3 from another file system.
+    /// </summary>
+    private static bool IsNewPfs3(PartitionEntryViewModel partition) =>
+        (partition.IsNew || partition.IsRdbDosTypeChanged) && PartitionFileSystems.IsPfs3(partition.FileSystem);
 
     private static bool IsExpandedPfs3(PartitionEntryViewModel partition) =>
         partition.IsExpanded && PartitionFileSystems.IsPfs3(partition.ExistingDosType.ToLowerInvariant());
@@ -1159,7 +1166,7 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     private async Task<bool> ShowPartitionDialogAsync(PartitionLayout layout, PartitionEntryViewModel partition)
     {
-        if (partition is { IsNew: true, IsRdb: true })
+        if (partition.IsRdb)
             partition.PartitionTypeOptions = layout.FileSystems.GetDosTypeOptions(_downloadPfs3Aio, _downloadSmartFileSystem);
 
         _dialogFileSystems.Clear();
@@ -1186,7 +1193,7 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     private async Task ImportFileSystemAsync(bool fromMedia)
     {
-        if (_layout is not { IsRdb: true } layout || _selectedPartition is not { IsNew: true } partition)
+        if (_layout is not { IsRdb: true } layout || _selectedPartition is not { } partition || !ShowRdbFileSystem)
             return;
 
         var path = fromMedia
@@ -1476,7 +1483,7 @@ public class PartitionViewModel : ViewModelBase
     // ─── Pending operations and validation ────────────────────────────────────
 
     private IEnumerable<string> GetMissingDosTypes() => RdbLayouts
-        .SelectMany(layout => layout.Partitions.Where(x => x.IsNew)
+        .SelectMany(layout => layout.Partitions.Where(x => x.IsNew || x.IsRdbDosTypeChanged)
             .Select(x => x.FileSystem.ToUpperInvariant())
             .Where(x => !layout.FileSystems.DosTypes.Contains(x)))
         .Distinct();
@@ -1587,6 +1594,8 @@ public class PartitionViewModel : ViewModelBase
     /// </summary>
     private static IEnumerable<string> FormatRdbUpdate(PlannedPartitionUpdate update)
     {
+        if (update.DosType != null)
+            yield return $"DOS type to {PartitionFileSystems.FormatDosType(update.DosType)}";
         if (update.DeviceName != null)
             yield return $"device name to {update.DeviceName}";
         if (update.Bootable.HasValue)
@@ -1689,7 +1698,8 @@ public class PartitionViewModel : ViewModelBase
                 $"Rigid Disk Block of {MediaOptions.FormatBytes(layout.UsableEnd)} is smaller than space used by its partitions up to {MediaOptions.FormatBytes(layout.MinRdbSize)}. Resize Rigid Disk Block again{location}");
 
         // pfs3aio, SmartFilesystem and FastFileSystem are added automatically, other file systems must be imported
-        foreach (var partition in layout.Partitions.Where(x => x.IsNew && x.PartitionTypeError == null &&
+        foreach (var partition in layout.Partitions.Where(x => (x.IsNew || x.IsRdbDosTypeChanged) &&
+                                                              x.PartitionTypeError == null &&
                                                               !PartitionFileSystems.IsPfs3(x.FileSystem) &&
                                                               !PartitionFileSystems.IsSmartFileSystem(x.FileSystem) &&
                                                               !PartitionFileSystems.IsFastFileSystem(x.FileSystem) &&
@@ -1724,7 +1734,7 @@ public class PartitionViewModel : ViewModelBase
         }
 
         foreach (var partition in layout.Partitions.Where(x =>
-                     ((x.IsNew && PartitionFileSystems.IsPfs3(x.FileSystem)) || IsExpandedPfs3(x)) &&
+                     (IsNewPfs3(x) || IsExpandedPfs3(x)) &&
                      !_useExperimental && x.Size > layout.Pfs3MaxPartitionSize))
             errors.Add(
                 $"Partition {partition.DeviceName} is larger than PFS3 max partition size of {MediaOptions.FormatBytes(layout.Pfs3MaxPartitionSize)}. Reduce size or use PFS3 experimental partition sizes");

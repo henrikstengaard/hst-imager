@@ -316,6 +316,11 @@ public class PlannedPartitionUpdate
     /// </summary>
     public int Number { get; set; }
 
+    /// <summary>
+    /// Dos type, e.g. PDS3, of existing partition formatted with another file system.
+    /// </summary>
+    public string? DosType { get; set; }
+
     public string? DeviceName { get; set; }
     public bool? Bootable { get; set; }
     public int? BootPriority { get; set; }
