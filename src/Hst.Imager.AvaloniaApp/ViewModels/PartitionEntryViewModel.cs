@@ -160,6 +160,13 @@ public class PartitionEntryViewModel : ReactiveObject
     public bool RequiresTypeChange => IsExisting && IsMbr && _formatRequested &&
                                       ExistingBiosType != PartitionFileSystems.GetMbrBiosType(_fileSystem);
 
+    /// <summary>
+    /// Formatting existing rigid disk block partition changes its dos type, e.g. from DOS3 to PDS3.
+    /// </summary>
+    public bool IsRdbDosTypeChanged => IsRdb && IsExisting && _formatRequested &&
+                                       !string.Equals(PartitionType, ExistingDosType,
+                                           StringComparison.OrdinalIgnoreCase);
+
     public List<SelectOption> FileSystemOptions { get; }
 
     public long Start => _start;
@@ -326,11 +333,12 @@ public class PartitionEntryViewModel : ReactiveObject
 
     /// <summary>
     /// Error for partition type shown in partition dialog or null, if it's valid. Dos type of new rigid disk block
-    /// partition must be one of the dos types available, which are dos types of file systems in rigid disk block.
+    /// partition and changed dos type of formatted rigid disk block partition must be one of the dos types available,
+    /// which are dos types of file systems in rigid disk block. Formatting with unchanged dos type is always allowed.
     /// </summary>
     public string? DialogError => IsNew && IsRdb && _partitionTypeOptions.Count == 0
         ? "Rigid Disk Block doesn't have any file systems. Add a file system to Rigid Disk Block or check download pfs3aio or SmartFilesystem from aminet.net to add a partition."
-        : IsNew && IsRdb && PartitionTypeOption == null
+        : (IsNew && IsRdb || IsRdbDosTypeChanged) && PartitionTypeOption == null
             ? $"Rigid Disk Block doesn't have a file system with DOS type {PartitionFileSystems.FormatDosType(PartitionType)}."
             : PartitionTypeError;
 
@@ -344,14 +352,15 @@ public class PartitionEntryViewModel : ReactiveObject
         ? "PiStorm RDB"
         : IsNew && !IsFormattable
             ? PartitionTypes.GetTitle(TableType, PartitionType)
-            : IsNew || (_formatRequested && !IsRdb)
+            : IsNew || (_formatRequested && !IsRdb) || IsRdbDosTypeChanged
                 ? PartitionFileSystems.GetTitle(_fileSystem)
                 : ExistingFileSystem;
 
     /// <summary>
-    /// Partition type can be selected for new partitions.
+    /// Partition type can be selected for new partitions and dos type for existing rigid disk block partitions, which
+    /// are formatted.
     /// </summary>
-    public bool CanEditPartitionType => IsNew;
+    public bool CanEditPartitionType => IsNew || (IsRdb && _formatRequested);
 
     /// <summary>
     /// New master boot record partition with bios type 0x76 or guid partition with partition type guid
@@ -406,6 +415,13 @@ public class PartitionEntryViewModel : ReactiveObject
             this.RaiseAndSetIfChanged(ref _formatRequested, value);
             if (value)
                 IsCut = false;
+
+            // dos type of existing rigid disk block partition can only be changed, when it's formatted
+            if (!value && IsRdb && IsExisting)
+            {
+                IsCustomPartitionType = false;
+                FileSystem = ExistingDosType.ToLowerInvariant();
+            }
             if (value && string.IsNullOrWhiteSpace(_label))
                 Label = "Empty";
             this.RaisePropertyChanged(nameof(CanEditFileSystem));
@@ -415,6 +431,8 @@ public class PartitionEntryViewModel : ReactiveObject
             this.RaisePropertyChanged(nameof(ShowClusterSize));
             this.RaisePropertyChanged(nameof(CanResize));
             this.RaisePropertyChanged(nameof(CanMove));
+            this.RaisePropertyChanged(nameof(CanEditPartitionType));
+            RaiseTypeChanged();
 
             // file system properties of existing partition can only be changed, when it's formatted
             if (!value && ExistingRdbProperties is { } existing)
@@ -532,7 +550,8 @@ public class PartitionEntryViewModel : ReactiveObject
         var update = new PlannedPartitionUpdate
         {
             Number = Number.Value,
-            DeviceName = !string.Equals(_deviceName, ExistingDeviceName, StringComparison.OrdinalIgnoreCase)
+            DosType = IsRdbDosTypeChanged ? PartitionType : null,
+            DeviceName =!string.Equals(_deviceName, ExistingDeviceName, StringComparison.OrdinalIgnoreCase)
                 ? _deviceName
                 : null,
             Bootable = _bootable != ExistingBootable ? _bootable : null,
@@ -550,7 +569,7 @@ public class PartitionEntryViewModel : ReactiveObject
 
         return update is
         {
-            DeviceName: null, Bootable: null, BootPriority: null, NoMount: null, Buffers: null, MaxTransfer: null,
+            DosType: null, DeviceName: null, Bootable: null, BootPriority: null, NoMount: null, Buffers: null, MaxTransfer: null,
             Mask: null, Reserved: null, PreAlloc: null, FileSystemBlockSize: null
         }
             ? null
@@ -590,9 +609,10 @@ public class PartitionEntryViewModel : ReactiveObject
 
     /// <summary>
     /// File system is shown for master boot record and guid partitions, except PiStorm partitions, and for existing
-    /// rigid disk block partitions. Dos type is shown as partition type for new rigid disk block partitions.
+    /// rigid disk block partitions, which aren't formatted. Dos type is shown as partition type for new and formatted
+    /// rigid disk block partitions.
     /// </summary>
-    public bool ShowFileSystem => !IsPiStorm && !(IsNew && IsRdb);
+    public bool ShowFileSystem => !IsPiStorm && !(IsRdb && CanEditPartitionType);
 
     public bool CanEditLabel => (IsNew && IsFormattable) || _formatRequested;
 
@@ -691,6 +711,7 @@ public class PartitionEntryViewModel : ReactiveObject
     {
         this.RaisePropertyChanged(nameof(IsPiStorm));
         this.RaisePropertyChanged(nameof(IsFormattable));
+        this.RaisePropertyChanged(nameof(IsRdbDosTypeChanged));
         this.RaisePropertyChanged(nameof(PartitionTypeError));
         this.RaisePropertyChanged(nameof(HasPartitionTypeError));
         this.RaisePropertyChanged(nameof(DialogError));

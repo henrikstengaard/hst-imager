@@ -34,6 +34,7 @@
         <ComboBox ItemsSource="{Binding SelectedPartition.PartitionTypeOptions, FallbackValue={x:Null}}"
                   SelectedItem="{Binding SelectedPartition.PartitionTypeOption, FallbackValue={x:Null}}"
                   DisplayMemberBinding="{Binding Title}"
+                  PlaceholderText="{Binding SelectedPartition.ExistingFileSystem, FallbackValue=''}"
                   HorizontalAlignment="Stretch" />
       </StackPanel>
 

@@ -203,7 +203,6 @@ public class ImagingService : IImagingService
 
         await DeletePartitionsAsync(run);
         await ResizeAndMovePartitionsAsync(run);
-        await UpdateRdbPartitionsAsync(run);
 
         // export file systems to clone before existing file systems are updated or deleted, which changes their
         // numbers and data. cloned file systems are added from exported files
@@ -214,6 +213,10 @@ public class ImagingService : IImagingService
 
         if (run.IsRdb)
             await AddMissingRdbFileSystemsAsync(run);
+
+        // partitions are updated after file systems are added, as changing dos type of a partition requires a
+        // file system with dos type in rigid disk block, and before partitions are added and formatted
+        await UpdateRdbPartitionsAsync(run);
 
         await AddPartitionsAsync(run);
         await FormatPartitionsAsync(run);
@@ -373,7 +376,7 @@ public class ImagingService : IImagingService
     }
 
     /// <summary>
-    /// Update existing rigid disk block partitions before formatting to format with new block size.
+    /// Update existing rigid disk block partitions before formatting to format with new dos type and block size.
     /// </summary>
     private async Task UpdateRdbPartitionsAsync(PartitionRun run)
     {
@@ -382,8 +385,9 @@ public class ImagingService : IImagingService
             var partitionNumber = run.GetNumberAfterDelete(update.Number);
             await run.Run(new RdbPartUpdateCommand(_loggerFactory.CreateLogger<RdbPartUpdateCommand>(),
                 run.CommandHelper, run.PhysicalDrives, run.Path, partitionNumber, update.DeviceName ?? string.Empty,
-                string.Empty, (int?)update.Reserved, (int?)update.PreAlloc, (int?)update.Buffers, update.MaxTransfer,
-                update.Mask, update.NoMount, update.Bootable, update.BootPriority, update.FileSystemBlockSize));
+                update.DosType ?? string.Empty, (int?)update.Reserved, (int?)update.PreAlloc, (int?)update.Buffers,
+                update.MaxTransfer, update.Mask, update.NoMount, update.Bootable, update.BootPriority,
+                update.FileSystemBlockSize));
         }
     }
 
@@ -661,7 +665,9 @@ public class ImagingService : IImagingService
 
             IsRdb = plan.TableType == PartitionTableType.RigidDiskBlock;
             RdbDosTypes = IsRdb
-                ? plan.AddPartitions.Select(x => GetDosType(x.FileSystem)).Distinct().ToList()
+                ? plan.AddPartitions.Select(x => GetDosType(x.FileSystem))
+                    .Concat(plan.UpdatePartitions.Select(x => x.DosType).OfType<string>().Select(GetDosType))
+                    .Distinct().ToList()
                 : [];
             CloneFileSystems = plan.AddFileSystems.Where(x => x.CloneNumber.HasValue).ToList();
 

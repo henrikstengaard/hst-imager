@@ -197,6 +197,7 @@ public partial class PartitionLayout
                     : null
             };
             entry.SetRange(part.StartOffset, part.EndOffset - part.StartOffset + 1);
+            entry.FileSystem = dosType.ToLowerInvariant();
             entry.DeviceName = entry.ExistingDeviceName;
             entry.Bootable = entry.ExistingBootable;
             if (entry.ExistingRdbProperties != null)
