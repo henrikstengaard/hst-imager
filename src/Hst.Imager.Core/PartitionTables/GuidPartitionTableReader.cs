@@ -112,6 +112,7 @@ public static class GuidPartitionTableReader
             EndCylinder = 0,
             VolumeSize = fileSystemInfo?.VolumeSize,
             VolumeFree = fileSystemInfo?.VolumeFree,
+            VolumeName = fileSystemInfo?.VolumeName,
             GuidType = partitionInfo.GuidType,
         };
     }

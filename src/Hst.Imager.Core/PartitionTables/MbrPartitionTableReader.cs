@@ -150,6 +150,7 @@ public static class MbrPartitionTableReader
             },
             VolumeSize = fileSystemInfo?.VolumeSize,
             VolumeFree = fileSystemInfo?.VolumeFree,
+            VolumeName = fileSystemInfo?.VolumeName,
             BiosType = biosPartitionInfo.BiosType
         };
     }

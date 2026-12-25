@@ -11,6 +11,7 @@ using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.RdbCommands;
 using Hst.Imager.Core.FileSystems;
+using Hst.Imager.Core.FileSystems.VolumeNames;
 using ReactiveUI;
 using ReactiveUI.Reactive;
 
@@ -147,6 +148,39 @@ public class PartitionEntryViewModel : ReactiveObject
     /// Bootable of existing rigid disk block partition read from disk.
     /// </summary>
     public bool ExistingBootable { get; init; }
+
+    /// <summary>
+    /// Volume name of existing partition read from disk. Null, if volume name can't be changed without formatting
+    /// partition, e.g. partition isn't formatted or its file system isn't supported.
+    /// </summary>
+    public string? ExistingVolumeName { get; init; }
+
+    /// <summary>
+    /// Volume name of existing partition can be changed without formatting it.
+    /// </summary>
+    public bool CanRenameVolume => IsExisting && ExistingVolumeName != null && !_formatRequested;
+
+    /// <summary>
+    /// Volume name of existing partition is changed without formatting it.
+    /// </summary>
+    public bool IsVolumeRenamed => CanRenameVolume && _label != ExistingVolumeName &&
+                                   NewVolumeName != ExistingVolumeName;
+
+    /// <summary>
+    /// Volume name as it's stored in file system, e.g. uppercase for FAT file systems.
+    /// </summary>
+    public string NewVolumeName => !IsRdb && VolumeNames.Normalize(ExistingFileSystem, _label) is { IsSuccess: true } result
+        ? result.Value
+        : _label;
+
+    /// <summary>
+    /// Error for changed volume name of existing partition or null, if it's valid.
+    /// </summary>
+    public string? VolumeNameError => !IsVolumeRenamed
+        ? null
+        : IsRdb
+            ? AmigaVolumeNames.Validate(_label).Error?.Message
+            : VolumeNames.Normalize(ExistingFileSystem, _label).Error?.Message;
 
     /// <summary>
     /// Properties of existing rigid disk block partition read from disk.
@@ -340,7 +374,7 @@ public class PartitionEntryViewModel : ReactiveObject
         ? "Rigid Disk Block doesn't have any file systems. Add a file system to Rigid Disk Block or check download pfs3aio or SmartFilesystem from aminet.net to add a partition."
         : (IsNew && IsRdb || IsRdbDosTypeChanged) && PartitionTypeOption == null
             ? $"Rigid Disk Block doesn't have a file system with DOS type {PartitionFileSystems.FormatDosType(PartitionType)}."
-            : PartitionTypeError;
+            : PartitionTypeError ?? VolumeNameError;
 
     public bool HasDialogError => DialogError != null;
 
@@ -383,7 +417,14 @@ public class PartitionEntryViewModel : ReactiveObject
     public string Label
     {
         get => _label;
-        set => this.RaiseAndSetIfChanged(ref _label, value);
+        set
+        {
+            // text box sets null, when it's cleared
+            this.RaiseAndSetIfChanged(ref _label, value ?? string.Empty);
+            this.RaisePropertyChanged(nameof(DialogError));
+            this.RaisePropertyChanged(nameof(HasDialogError));
+            this.RaisePropertyChanged(nameof(HasError));
+        }
     }
 
     /// <summary>
@@ -412,6 +453,7 @@ public class PartitionEntryViewModel : ReactiveObject
         get => _formatRequested;
         set
         {
+            var isChanged = _formatRequested != value;
             this.RaiseAndSetIfChanged(ref _formatRequested, value);
             if (value)
                 IsCut = false;
@@ -424,6 +466,10 @@ public class PartitionEntryViewModel : ReactiveObject
             }
             if (value && string.IsNullOrWhiteSpace(_label))
                 Label = "Empty";
+
+            // volume name entered for formatting partition isn't used to rename it, when it's not formatted
+            if (isChanged && !value && ExistingVolumeName != null)
+                Label = ExistingVolumeName;
             this.RaisePropertyChanged(nameof(CanEditFileSystem));
             this.RaisePropertyChanged(nameof(CanEditLabel));
             this.RaisePropertyChanged(nameof(FileSystemDisplay));
@@ -614,7 +660,11 @@ public class PartitionEntryViewModel : ReactiveObject
     /// </summary>
     public bool ShowFileSystem => !IsPiStorm && !(IsRdb && CanEditPartitionType);
 
-    public bool CanEditLabel => (IsNew && IsFormattable) || _formatRequested;
+    /// <summary>
+    /// Volume name can be changed for new and formatted partitions and for existing partitions with a file system
+    /// supporting changing volume name.
+    /// </summary>
+    public bool CanEditLabel => (IsNew && IsFormattable) || _formatRequested || CanRenameVolume;
 
     /// <summary>
     /// Cluster size can be selected for new and formatted master boot record and guid partitions with FAT32 or exFAT

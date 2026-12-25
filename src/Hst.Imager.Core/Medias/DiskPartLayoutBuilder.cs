@@ -83,6 +83,7 @@ namespace Hst.Imager.Core.Medias
                 Size = x.Size,
                 VolumeSize = x.VolumeSize,
                 VolumeFree = x.VolumeFree,
+                VolumeName = x.VolumeName,
                 PartitionTableType = partitionTableInfo.Type,
                 PartType = PartType.Partition,
                 BiosType = x.BiosType?.ToString() ?? string.Empty,

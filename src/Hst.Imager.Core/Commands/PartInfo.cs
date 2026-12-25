@@ -22,6 +22,11 @@ public class PartInfo
     public double PercentSize { get; set; }
     public long? VolumeSize { get; set; }
     public long? VolumeFree { get; set; }
+
+    /// <summary>
+    /// Volume name of file system. Null, if it isn't read.
+    /// </summary>
+    public string VolumeName { get; set; }
     public bool IsActive { get; set; }
     public bool IsPrimary { get; set; }
     public ChsAddress StartChs { get; set; }

@@ -43,6 +43,9 @@ public static class PartitionPlanBuilder
                 Size = x.Size,
                 IsExpanded = x.IsExpanded
             }).ToList(),
+        RenameVolumes = layout.Partitions.Where(x => x is { IsVolumeRenamed: true, Number: not null })
+            .Select(x => new PlannedVolumeRename { Number = x.Number!.Value, Name = x.NewVolumeName })
+            .ToList(),
         UpdatePartitions = layout.Partitions.Select(x => x.GetRdbUpdate()).OfType<PlannedPartitionUpdate>().ToList(),
         UpdateFileSystems = layout.FileSystems.Where(x => x.IsUpdated).Select(x => new PlannedFileSystemUpdate
         {

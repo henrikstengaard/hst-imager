@@ -12,6 +12,7 @@ public static class NtfsAttributeType
     public const uint StandardInformation = 0x10;
     public const uint AttributeList = 0x20;
     public const uint FileName = 0x30;
+    public const uint VolumeName = 0x60;
     public const uint VolumeInformation = 0x70;
     public const uint Data = 0x80;
     public const uint IndexRoot = 0x90;
@@ -285,6 +286,58 @@ public class NtfsFileRecord
             BinaryPrimitives.WriteInt64LittleEndian(Bytes.AsSpan(attribute.Offset + 0x18), runList[^1].NextVcn - 1);
         }
 
+        return ParseAttributes();
+    }
+
+    /// <summary>
+    /// Set value of unnamed resident attribute. Attribute is added before attributes with a higher type, if record
+    /// doesn't have it. Attributes after it are moved, if size of attribute changes.
+    /// </summary>
+    public Result SetResidentValue(uint type, ReadOnlySpan<byte> value)
+    {
+        const int headerLength = 0x18;
+        var attribute = GetAttribute(type);
+        if (attribute is { IsNonResident: true } || GetAttribute(NtfsAttributeType.AttributeList) != null)
+        {
+            return new Result(new Error($"MFT record {Number} has unsupported attribute type 0x{type:x}"));
+        }
+
+        var bytesInUse = BytesInUse;
+        var offset = attribute?.Offset ?? Attributes.FirstOrDefault(x => x.Type > type)?.Offset ??
+            (Attributes.Count == 0 ? AttributesOffset : Attributes[^1].Offset + Attributes[^1].Length);
+        var valueOffset = attribute?.ValueOffset ?? headerLength;
+        var oldLength = attribute?.Length ?? 0;
+        var newLength = (valueOffset + value.Length + 7) & ~7;
+        var delta = newLength - oldLength;
+        if (bytesInUse + delta > BytesAllocated)
+        {
+            return new Result(new Error($"MFT record {Number} doesn't have room for attribute type 0x{type:x}"));
+        }
+
+        var end = offset + oldLength;
+        Array.Copy(Bytes, end, Bytes, end + delta, bytesInUse - end);
+        if (delta < 0)
+        {
+            Array.Clear(Bytes, bytesInUse + delta, -delta);
+        }
+
+        var span = Bytes.AsSpan(offset, newLength);
+        if (attribute == null)
+        {
+            span.Clear();
+            var id = BinaryPrimitives.ReadUInt16LittleEndian(Bytes.AsSpan(0x28));
+            BinaryPrimitives.WriteUInt16LittleEndian(Bytes.AsSpan(0x28), (ushort)(id + 1));
+            BinaryPrimitives.WriteUInt32LittleEndian(span, type);
+            BinaryPrimitives.WriteUInt16LittleEndian(span[0x0a..], headerLength);
+            BinaryPrimitives.WriteUInt16LittleEndian(span[0x0e..], id);
+            BinaryPrimitives.WriteUInt16LittleEndian(span[0x14..], headerLength);
+        }
+
+        BinaryPrimitives.WriteInt32LittleEndian(span[0x04..], newLength);
+        BinaryPrimitives.WriteInt32LittleEndian(span[0x10..], value.Length);
+        span[valueOffset..].Clear();
+        value.CopyTo(span[valueOffset..]);
+        BinaryPrimitives.WriteInt32LittleEndian(Bytes.AsSpan(0x18), bytesInUse + delta);
         return ParseAttributes();
     }
 

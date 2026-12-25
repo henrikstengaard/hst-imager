@@ -22,5 +22,10 @@ namespace Hst.Imager.Core.Commands
         public Guid? GuidType { get; set; }
         public long? VolumeSize { get; set; }
         public long? VolumeFree { get; set; }
+
+        /// <summary>
+        /// Volume name of file system. Null, if it isn't read.
+        /// </summary>
+        public string VolumeName { get; set; }
     }
 }

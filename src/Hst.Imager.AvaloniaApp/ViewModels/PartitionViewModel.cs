@@ -1539,6 +1539,10 @@ public class PartitionViewModel : ViewModelBase
                 ? $"Initialize Rigid Disk Block{(layout.RdbSize > 0 ? $" of {MediaOptions.FormatBytes(layout.RdbSize)}" : string.Empty)} at sector {layout.RdbBlockLo}{location}{(layout.KeepMasterBootRecord ? ", keeping Master Boot Record and its partitions" : ", which erases existing partitions")}"
                 : $"Initialize {FormatTableType(layout.TableType)}, which erases existing partition tables and partitions");
 
+        foreach (var partition in layout.Partitions.Where(x => x.IsVolumeRenamed))
+            operations.Add(
+                $"{(partition.NewVolumeName.Length == 0 ? "Remove volume name" : "Change volume name")} of {layout.TableTypeName} partition #{partition.Number}{FormatDeviceName(partition)}{(string.IsNullOrEmpty(partition.ExistingVolumeName) ? string.Empty : $" from '{partition.ExistingVolumeName}'")}{(partition.NewVolumeName.Length == 0 ? string.Empty : $" to '{partition.NewVolumeName}'")}{location}");
+
         foreach (var partition in layout.DeletedPartitions)
             operations.Add(
                 $"Delete {layout.TableTypeName} partition #{partition.Number}{FormatDeviceName(partition)} ({partition.ExistingFileSystem}, {MediaOptions.FormatBytes(partition.Size)}){location}");
@@ -1665,6 +1669,9 @@ public class PartitionViewModel : ViewModelBase
 
         foreach (var partition in layout.Partitions.Where(x => x.PartitionTypeError != null))
             errors.Add($"{partition.PartitionTypeError}{location}");
+
+        foreach (var partition in layout.Partitions.Where(x => x.VolumeNameError != null))
+            errors.Add($"{partition.VolumeNameError} for partition #{partition.Number}{location}");
 
         if (!layout.IsRdb)
         {

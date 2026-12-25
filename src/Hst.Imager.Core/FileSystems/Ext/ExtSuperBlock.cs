@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Text;
 
 namespace Hst.Imager.Core.FileSystems.Ext;
 
@@ -24,6 +25,9 @@ public class ExtSuperBlock
     /// </summary>
     public const byte JournalBackupBlocks = 1;
 
+    public const int MaxVolumeNameLength = 16;
+
+    private const int VolumeNameOffset = 0x78;
     private const int ChecksumOffset = 0x3fc;
 
     public byte[] Data { get; }
@@ -118,6 +122,25 @@ public class ExtSuperBlock
     }
 
     public ReadOnlySpan<byte> Uuid => Data.AsSpan(0x68, 16);
+
+    /// <summary>
+    /// Volume name, which is max 16 bytes encoded as UTF-8.
+    /// </summary>
+    public string VolumeName
+    {
+        get => Encoding.UTF8.GetString(Data, VolumeNameOffset, MaxVolumeNameLength).Split('\0')[0];
+        set
+        {
+            var bytes = Encoding.UTF8.GetBytes(value);
+            if (bytes.Length > MaxVolumeNameLength)
+            {
+                throw new ArgumentException($"Volume name must be max {MaxVolumeNameLength} bytes", nameof(value));
+            }
+
+            Data.AsSpan(VolumeNameOffset, MaxVolumeNameLength).Clear();
+            bytes.CopyTo(Data, VolumeNameOffset);
+        }
+    }
 
     public ushort ReservedGdtBlocks
     {

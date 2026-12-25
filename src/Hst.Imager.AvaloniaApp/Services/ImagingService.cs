@@ -201,6 +201,7 @@ public class ImagingService : IImagingService
         if (plan.Initialize)
             await InitializePartitionTableAsync(run);
 
+        await RenameVolumesAsync(run);
         await DeletePartitionsAsync(run);
         await ResizeAndMovePartitionsAsync(run);
 
@@ -287,6 +288,22 @@ public class ImagingService : IImagingService
         run.CompleteStep();
 
         await run.Run(CreateInitCommand(run));
+    }
+
+    /// <summary>
+    /// Rename volumes of existing partitions before partitions are deleted or updated, which changes their numbers and
+    /// dos types.
+    /// </summary>
+    private async Task RenameVolumesAsync(PartitionRun run)
+    {
+        foreach (var rename in run.Plan.RenameVolumes)
+        {
+            await run.Run(run.IsRdb
+                ? new RdbPartLabelCommand(_loggerFactory.CreateLogger<RdbPartLabelCommand>(), run.CommandHelper,
+                    run.PhysicalDrives, run.Path, rename.Number, rename.Name)
+                : new PartLabelCommand(_loggerFactory.CreateLogger<PartLabelCommand>(), run.CommandHelper,
+                    run.PhysicalDrives, run.Plan.TableType, run.Path, rename.Number, rename.Name));
+        }
     }
 
     /// <summary>
@@ -685,7 +702,7 @@ public class ImagingService : IImagingService
                 .ToList();
 
             _steps = (plan.Initialize ? 2 : 0) + (plan.ResizeRdbSize.HasValue ? 1 : 0) +
-                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count +
+                     plan.DeletePartitionNumbers.Count + plan.UpdatePartitions.Count + plan.RenameVolumes.Count +
                      ShrinkPartitions.Count * 2 + ExpandPartitions.Count + CheckExpandPartitions.Count +
                      CheckPartitionNumbers.Count + plan.MovePartitions.Count +
                      plan.UpdateFileSystems.Count +

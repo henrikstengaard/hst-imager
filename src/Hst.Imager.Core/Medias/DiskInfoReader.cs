@@ -79,6 +79,14 @@ namespace Hst.Imager.Core.Medias
                 if (rigidDiskBlock != null)
                 {
                     rdbPartitionTableInfo = PartitionTables.RigidDiskBlockReader.Read(disk, rigidDiskBlock);
+
+                    // compressed media are read sequentially, so reading volume names decompresses most of them
+                    if (media.Type is not (Media.MediaType.CompressedRaw or Media.MediaType.CompressedVhd))
+                    {
+                        await PartitionTables.RigidDiskBlockReader.ReadVolumeNames(disk, rigidDiskBlock,
+                            rdbPartitionTableInfo);
+                    }
+
                     partitionTables.Add(rdbPartitionTableInfo);
                 }
             }

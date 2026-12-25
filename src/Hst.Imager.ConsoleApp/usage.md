@@ -343,6 +343,17 @@ Example of calculating min size of partition number 1 in Master Boot Record on a
 hst.imager mbr part min-size 4gb.vhd 1
 ```
 
+## Change volume name of partition in Master Boot Record or Guid Partition Table
+
+Changes the volume name of a partition with FAT12/16/32, exFAT, NTFS or ext2/3/4 file system in Master Boot Record or Guid Partition Table without formatting it, so files are kept. The same command is available for Guid Partition Table as `gpt part label`.
+
+Volume names can be up to 11 characters for FAT and exFAT, 32 characters for NTFS and 16 bytes for ext2/3/4. FAT volume names are changed to uppercase. The volume name is removed, if name is empty. NTFS and ext file systems must be cleanly unmounted.
+
+Example of changing volume name of partition number 1 in Master Boot Record to "BOOT" on a 4GB vhd image file:
+```
+hst.imager mbr part label 4gb.vhd 1 BOOT
+```
+
 ## Read Rigid Disk Block information
 
 Reads Rigid Disk Block from sector 0-15 and displays a table with partitions.
@@ -639,6 +650,20 @@ hst.imager rdb part min-size
 Example of calculating min size of partition number 2 in Rigid Disk Block on a 4GB vhd image file:
 ```
 hst.imager rdb part min-size 4gb.vhd 2
+```
+
+## Change volume name of partition in Rigid Disk Block
+
+Changes the volume name of a partition in Rigid Disk Block without formatting it, so files are kept. Partitions with DOS type DOS0-7, PFS3, PDS3 and SFS0 are supported. Volume names can be up to 30 characters and can't contain ':' or '/'.
+
+Example of displaying usage for changing volume name of a partition in Rigid Disk Block:
+```
+hst.imager rdb part label
+```
+
+Example of changing volume name of partition number 2 in Rigid Disk Block to "Games" on a 4GB vhd image file:
+```
+hst.imager rdb part label 4gb.vhd 2 Games
 ```
 
 ## Update partition in Rigid Disk Block

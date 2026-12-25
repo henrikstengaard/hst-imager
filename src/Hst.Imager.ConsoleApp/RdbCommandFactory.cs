@@ -366,6 +366,7 @@
             rdbPartCommand.Add(CreateRdbPartMove());
             rdbPartCommand.Add(CreateRdbPartResize());
             rdbPartCommand.Add(CreateRdbPartMinSize());
+            rdbPartCommand.Add(CreateRdbPartLabel());
             rdbPartCommand.Add(CreateRdbPartFormat());
 
             return rdbPartCommand;
@@ -915,6 +916,38 @@
             });
             command.Add(pathArgument);
             command.Add(partitionNumberArgument);
+
+            return command;
+        }
+
+        private static Command CreateRdbPartLabel()
+        {
+            var pathArgument = new Argument<string>("Path")
+            {
+                Description = "Path to physical drive or image file."
+            };
+
+            var partitionNumberArgument = new Argument<int>("PartitionNumber")
+            {
+                Description = "Partition number to change volume name of."
+            };
+
+            var nameArgument = new Argument<string>("Name")
+            {
+                Description = "New volume name."
+            };
+
+            var command = new Command("label", "Change volume name of partition with DOS0-7, PFS3, PDS3 or SFS0 file system without formatting it.");
+            command.SetAction((ParseResult ctx) =>
+            {
+                var path = ctx.GetValue(pathArgument);
+                var partitionNumber = ctx.GetValue(partitionNumberArgument);
+                var name = ctx.GetValue(nameArgument);
+                return CommandHandler.RdbPartLabel(path, partitionNumber, name);
+            });
+            command.Add(pathArgument);
+            command.Add(partitionNumberArgument);
+            command.Add(nameArgument);
 
             return command;
         }
