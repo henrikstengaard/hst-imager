@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 using DiscUtils;
 using DiscUtils.ExFat;
@@ -7,6 +8,7 @@ using DiscUtils.HfsPlus;
 using DiscUtils.Ntfs;
 using DiscUtils.Partitions;
 using Hst.Imager.Core.FileSystems.Ext;
+using Hst.Imager.Core.FileSystems.VolumeNames;
 
 namespace Hst.Imager.Core.PartitionTables;
 
@@ -60,7 +62,7 @@ public static class FileSystemReader
                 return new Models.FileSystems.FileSystemInfo
                 {
                     FileSystemType = fatFileSystem.FatVariant.ToString().ToUpper(),
-                    VolumeName = fatFileSystem.VolumeLabel,
+                    VolumeName = await VolumeNames.ReadFatOrExFat(stream, 0, CancellationToken.None),
                     VolumeSize = fatFileSystem.Size,
                     VolumeFree = fatFileSystem.Size - fatFileSystem.UsedSpace,
                     ClusterSize = fatFileSystem.ClusterSize
@@ -82,7 +84,7 @@ public static class FileSystemReader
                 return new Models.FileSystems.FileSystemInfo
                 {
                     FileSystemType = "exFAT",
-                    VolumeName = exFatFileSystem.VolumeLabel,
+                    VolumeName = await VolumeNames.ReadFatOrExFat(stream, 0, CancellationToken.None),
                     VolumeSize = exFatFileSystem.Size,
                     VolumeFree = exFatFileSystem.Size - exFatFileSystem.UsedSpace,
                     ClusterSize = 0
@@ -138,10 +140,11 @@ public static class FileSystemReader
         {
             stream.Position = 0;
             var extFileSystemInfo = await ExtFileSystemReader.Read(stream);
+            var superBlockResult = await ExtVolume.ReadSuperBlock(stream, 0, CancellationToken.None);
             return new Models.FileSystems.FileSystemInfo
             {
                 FileSystemType = extFileSystemInfo.Version.ToString().ToUpper(),
-                VolumeName = extFileSystemInfo.VolumeName,
+                VolumeName = superBlockResult.IsSuccess ? superBlockResult.Value.VolumeName : null,
                 VolumeSize = (long)extFileSystemInfo.Size,
                 VolumeFree = (long)extFileSystemInfo.Free
             };

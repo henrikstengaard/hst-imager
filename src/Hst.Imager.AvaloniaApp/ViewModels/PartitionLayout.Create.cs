@@ -7,6 +7,7 @@ using Hst.Imager.AvaloniaApp.Models;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.RdbCommands;
 using Hst.Imager.Core.FileSystems;
+using Hst.Imager.Core.FileSystems.VolumeNames;
 using ReactiveUI;
 using ReactiveUI.Reactive;
 
@@ -138,6 +139,7 @@ public partial class PartitionLayout
                 ResizableSize = isResizable ? part.EndOffset - part.StartOffset + 1 : null,
                 MovableStart = isResizable ? part.StartOffset : null,
                 ExistingFileSystem = FormatExistingFileSystem(part),
+                ExistingVolumeName = VolumeNames.IsSupported(part.FileSystem) ? part.VolumeName : null,
                 UsedSize = GetUsedSize(part),
                 ExistingBiosType = existingBiosType,
                 ExistingPartitionType = tableType == PartitionTableType.MasterBootRecord
@@ -147,6 +149,7 @@ public partial class PartitionLayout
             entry.SetRange(part.StartOffset, part.EndOffset - part.StartOffset + 1);
             entry.FileSystem = GuessFileSystem(part);
             entry.Bootable = part.IsActive;
+            entry.Label = entry.ExistingVolumeName ?? string.Empty;
             layout.AddEntry(entry);
         }
 
@@ -184,6 +187,7 @@ public partial class PartitionLayout
                 Number = part.PartitionNumber,
                 ExistingFileSystem = part.FileSystem ?? part.PartitionType ?? string.Empty,
                 ExistingDosType = dosType,
+                ExistingVolumeName = part.VolumeName,
                 ExistingPartitionType = dosType,
                 ExistingDeviceName = partitionBlock?.DriveName ?? string.Empty,
                 ExistingBootable = partitionBlock?.Bootable ?? false,
@@ -202,7 +206,8 @@ public partial class PartitionLayout
             entry.Bootable = entry.ExistingBootable;
             if (entry.ExistingRdbProperties != null)
                 entry.SetRdbProperties(entry.ExistingRdbProperties);
-            entry.Label = entry.DeviceName.StartsWith("DH0", StringComparison.OrdinalIgnoreCase) ? "Workbench" : "Work";
+            entry.Label = entry.ExistingVolumeName ??
+                          (entry.DeviceName.StartsWith("DH0", StringComparison.OrdinalIgnoreCase) ? "Workbench" : "Work");
             layout.AddEntry(entry);
         }
 

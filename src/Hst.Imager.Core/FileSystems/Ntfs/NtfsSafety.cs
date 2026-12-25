@@ -9,7 +9,7 @@ using Hst.Core;
 namespace Hst.Imager.Core.FileSystems.Ntfs;
 
 /// <summary>
-/// Checks NTFS volume can safely be resized: volume isn't dirty, Windows isn't hibernated and log file is clean.
+/// Checks NTFS volume can safely be changed: volume isn't dirty, Windows isn't hibernated and log file is clean.
 /// </summary>
 public static class NtfsSafety
 {
@@ -88,7 +88,7 @@ public static class NtfsSafety
         if (clientInUseList != LogFileNoClient && (flags & RestartVolumeIsClean) == 0)
         {
             return new Result(new Error(
-                "NTFS file system wasn't cleanly unmounted. Windows must be shut down completely with Fast Startup disabled, or run chkdsk /f, before NTFS file system can be resized"));
+                "NTFS file system wasn't cleanly unmounted. Windows must be shut down completely with Fast Startup disabled, or run chkdsk /f, before NTFS file system can be changed"));
         }
 
         return new Result();
@@ -117,7 +117,7 @@ public static class NtfsSafety
         var signature = Encoding.ASCII.GetString(header).ToLowerInvariant();
         return signature is "hibr" or "wake"
             ? new Result(new Error(
-                "Windows is hibernated or Fast Startup is enabled. Windows must be shut down completely with Fast Startup disabled before NTFS file system can be resized"))
+                "Windows is hibernated or Fast Startup is enabled. Windows must be shut down completely with Fast Startup disabled before NTFS file system can be changed"))
             : new Result();
     }
 

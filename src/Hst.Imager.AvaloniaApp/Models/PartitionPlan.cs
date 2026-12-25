@@ -90,6 +90,11 @@ public class PartitionPlan
     public List<PlannedPartition> FormatPartitions { get; set; } = [];
 
     /// <summary>
+    /// Existing partitions to change volume name of without formatting them.
+    /// </summary>
+    public List<PlannedVolumeRename> RenameVolumes { get; set; } = [];
+
+    /// <summary>
     /// Existing rigid disk block partitions to update properties of, e.g. device name, buffers or max transfer.
     /// </summary>
     public List<PlannedPartitionUpdate> UpdatePartitions { get; set; } = [];
@@ -140,9 +145,18 @@ public class PartitionPlan
 
     public bool HasChanges => Initialize || ResizeRdbSize.HasValue || DeletePartitionNumbers.Count > 0 || AddPartitions.Count > 0 ||
                               FormatPartitions.Count > 0 || UpdatePartitions.Count > 0 || ResizePartitions.Count > 0 ||
-                              MovePartitions.Count > 0 ||
+                              MovePartitions.Count > 0 || RenameVolumes.Count > 0 ||
                               UpdateFileSystems.Count > 0 ||
                               DeleteFileSystemNumbers.Count > 0 || AddFileSystems.Count > 0;
+}
+
+/// <summary>
+/// Change of volume name of existing partition.
+/// </summary>
+public class PlannedVolumeRename
+{
+    public int Number { get; set; }
+    public string Name { get; set; } = string.Empty;
 }
 
 /// <summary>

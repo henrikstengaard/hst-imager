@@ -80,7 +80,7 @@ public class PartitionSegmentViewModel
             ? string.IsNullOrWhiteSpace(partition.Label) || !partition.CanEditLabel
                 ? partition.DeviceName
                 : $"{partition.DeviceName}: {partition.Label}"
-            : partition.CanEditLabel
+            : partition.CanEditLabel && !(partition.CanRenameVolume && string.IsNullOrWhiteSpace(partition.Label))
                 ? partition.Label
                 : partition.IsPiStorm
                     ? "PiStorm"
@@ -104,6 +104,7 @@ public class PartitionSegmentViewModel
                 ? partition.IsExpanded ? "Move, expand" : "Move, shrink"
                 : "Move", "fa-right-left"),
             { IsResized: true } => (partition.IsExpanded ? "Expand" : "Shrink", "fa-arrows-left-right-to-line"),
+            { IsVolumeRenamed: true } => ("Rename", "fa-tag"),
             _ => (string.Empty, string.Empty)
         };
     }

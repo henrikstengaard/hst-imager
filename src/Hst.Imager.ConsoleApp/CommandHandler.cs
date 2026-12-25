@@ -573,6 +573,13 @@ namespace Hst.Imager.ConsoleApp
                 await GetPhysicalDrives(), tableType, path, partitionNumber));
         }
 
+        public static async Task PartLabel(PartitionTableType tableType, string path, int partitionNumber, string name)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new PartLabelCommand(GetLogger<PartLabelCommand>(), commandHelper,
+                await GetPhysicalDrives(), tableType, path, partitionNumber, name));
+        }
+
         public static async Task MbrPartAdd(string path, string type, string size, long? startSector, bool active)
         {
             using var commandHelper = GetCommandHelper();
@@ -799,6 +806,13 @@ namespace Hst.Imager.ConsoleApp
             using var commandHelper = GetCommandHelper();
             await Execute(new RdbPartMinSizeCommand(GetLogger<RdbPartMinSizeCommand>(), commandHelper,
                 await GetPhysicalDrives(), path, partitionNumber));
+        }
+
+        public static async Task RdbPartLabel(string path, int partitionNumber, string name)
+        {
+            using var commandHelper = GetCommandHelper();
+            await Execute(new RdbPartLabelCommand(GetLogger<RdbPartLabelCommand>(), commandHelper,
+                await GetPhysicalDrives(), path, partitionNumber, name));
         }
 
         public static async Task BlockRead(string path, string outputPath, int blockSize, bool used, long? start, long? end)

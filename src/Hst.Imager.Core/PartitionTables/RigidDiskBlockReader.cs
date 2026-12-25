@@ -1,10 +1,12 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using DiscUtils;
 using Hst.Amiga.RigidDiskBlocks;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.FileSystems.VolumeNames;
 using PartitionInfo = Hst.Imager.Core.Commands.PartitionInfo;
 
 namespace Hst.Imager.Core.PartitionTables;
@@ -87,6 +89,27 @@ public static class RigidDiskBlockReader
             StartSector = rigidDiskBlock.RdbBlockLo,
             EndSector = rigidDiskBlock.DiskSize / rigidDiskBlock.BlockSize,
         };
+    }
+
+    /// <summary>
+    /// Read volume names of partitions. Partitions not formatted or with an unsupported file system don't have a
+    /// volume name.
+    /// </summary>
+    public static async Task ReadVolumeNames(VirtualDisk disk, RigidDiskBlock rigidDiskBlock,
+        PartitionTableInfo partitionTableInfo)
+    {
+        foreach (var (partitionBlock, partition) in rigidDiskBlock.PartitionBlocks.Zip(partitionTableInfo.Partitions))
+        {
+            try
+            {
+                var result = await AmigaVolumeNames.Read(disk.Content, partitionBlock, CancellationToken.None);
+                partition.VolumeName = result.IsSuccess ? result.Value : null;
+            }
+            catch (Exception)
+            {
+                // ignored, if partition can't be read
+            }
+        }
     }
 
     private static string FormatFileSystem(RigidDiskBlock rigidDiskBlock, byte[] dosType)

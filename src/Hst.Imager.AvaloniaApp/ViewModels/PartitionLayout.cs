@@ -98,7 +98,7 @@ public partial class PartitionLayout
     /// </summary>
     public bool HasChanges => IsInitialize || IsRdbResized || _deletedPartitions.Count > 0 ||
                               _partitions.Any(x => x.IsNew || x.FormatRequested || x.IsMoved || x.IsResized ||
-                                                   x.HasRdbChanges) ||
+                                                   x.IsVolumeRenamed || x.HasRdbChanges) ||
                               FileSystems.HasChanges;
 
     public long DiskSize { get; }
@@ -557,7 +557,12 @@ public partial class PartitionLayout
                 partitionType, StringComparison.OrdinalIgnoreCase));
             if (source.IsExisting && (option == null || !option.FileSystems.Contains(entry.FileSystem)))
                 entry.FileSystem = option?.FileSystems.FirstOrDefault() ?? PartitionFileSystems.None;
-            entry.Label = string.IsNullOrWhiteSpace(source.Label) ? "Empty" : source.Label;
+
+            // volume name of existing partition can be longer than file system clone is formatted with supports
+            var maxLabelLength = entry.FileSystem == "ntfs" ? 32 : 11;
+            entry.Label = string.IsNullOrWhiteSpace(source.Label) || source.Label.Length > maxLabelLength
+                ? "Empty"
+                : source.Label;
             if (entry.FileSystem == source.FileSystem)
                 entry.ClusterSize = source.ClusterSize;
         }

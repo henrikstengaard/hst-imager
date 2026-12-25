@@ -111,4 +111,36 @@ public static class PartCommandFactory
 
         return command;
     }
+
+    public static Command CreatePartLabel(PartitionTableType tableType)
+    {
+        var pathArgument = new Argument<string>("Path")
+        {
+            Description = "Path to physical drive or image file."
+        };
+
+        var partitionNumberArgument = new Argument<int>("PartitionNumber")
+        {
+            Description = "Partition number to change volume name of."
+        };
+
+        var nameArgument = new Argument<string>("Name")
+        {
+            Description = "New volume name. Use \"\" to remove volume name."
+        };
+
+        var command = new Command("label", "Change volume name of partition with FAT12/16/32, exFAT, NTFS or ext2/3/4 file system without formatting it.");
+        command.SetAction((ParseResult ctx) =>
+        {
+            var path = ctx.GetValue(pathArgument);
+            var partitionNumber = ctx.GetValue(partitionNumberArgument);
+            var name = ctx.GetValue(nameArgument);
+            return CommandHandler.PartLabel(tableType, path, partitionNumber, name);
+        });
+        command.Add(pathArgument);
+        command.Add(partitionNumberArgument);
+        command.Add(nameArgument);
+
+        return command;
+    }
 }
