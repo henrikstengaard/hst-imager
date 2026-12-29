@@ -12,6 +12,8 @@ Hst Imager console:
 - Fix optimize replacing image file and opening image files failing, when other processes like antivirus or search indexers have them open.
 - Fix log messages and progress being written multiple times, when running scripts with multiple commands.
 - Fix sizes with tb unit not being accepted.
+- Improve speed of fs copy command to PFS3 partitions with many files, most noticeable for directories with many files.
+- Update Hst.Amiga to v1.0.300, Hst.Core and hst.compression to v1.0.105.
 
 ## v2.1
 
