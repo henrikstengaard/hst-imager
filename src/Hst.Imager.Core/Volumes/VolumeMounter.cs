@@ -153,7 +153,11 @@ public partial class VolumeMounter(Action<string> debugMessage = null)
 
         if (ExFatFileSystem.Detect(stream))
         {
-            return new Result<IFileSystem>(new ExFatFileSystem(stream));
+            // DiscUtils only uses path separators of operating system for exFAT by default. Paths with backslash
+            // separators would create entries with backslash in their names in root directory on macOS and Linux.
+            // First separator is used to compose paths
+            return new Result<IFileSystem>(new ExFatFileSystem(stream,
+                [Path.DirectorySeparatorChar, '\\', '/']));
         }
 
         if (NtfsFileSystem.Detect(stream))

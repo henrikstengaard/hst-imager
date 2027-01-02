@@ -76,6 +76,9 @@ Hst Imager Console version comes with following additional features:
   - Extract directories and files from source to destination file system.
   - Create a directory in a file system.
   - Set attributes or protection bits of directories and files in a file system.
+  - Set date of directories and files in a file system.
+  - Set comment of directories and files in an Amiga file system.
+  - Create links to directories and files in an Amiga file system.
 - Amiga Disk File:
   - Create ADF disk image file.
 - Master Boot Record:
