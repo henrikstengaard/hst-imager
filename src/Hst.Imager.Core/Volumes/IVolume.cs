@@ -101,6 +101,16 @@ public interface IVolume : IDisposable
     Task<Result<int>> SetAttributes(string[] pathComponents, AttributesChange attributesChange);
 
     /// <summary>
+    /// Set date of entry.
+    /// </summary>
+    Task<Result> SetDate(string[] pathComponents, DateTime date);
+
+    /// <summary>
+    /// Set comment of entry. Empty comment removes comment.
+    /// </summary>
+    Task<Result> SetComment(string[] pathComponents, string comment);
+
+    /// <summary>
     /// Create link at path components to link path.
     /// </summary>
     Task<Result> CreateLink(string[] pathComponents, string linkPath);

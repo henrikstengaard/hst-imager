@@ -380,6 +380,39 @@ public partial class DiscUtilsVolume : IVolume
         }
     }
 
+    public Task<Result> SetDate(string[] pathComponents, DateTime date)
+    {
+        var writableResult = CheckWritable("Set date");
+        if (writableResult.IsFaulted)
+        {
+            return Task.FromResult(writableResult);
+        }
+
+        var path = GetPath(pathComponents);
+
+        if (!_fileSystem.Exists(path))
+        {
+            return Task.FromResult(new Result(CreatePathNotFoundError(pathComponents)));
+        }
+
+        try
+        {
+            _fileSystem.SetLastWriteTime(path, date);
+            return Task.FromResult(new Result());
+        }
+        catch (Exception e)
+        {
+            return Task.FromResult(new Result(new Error(
+                $"Date can't be set for '{MediaPath.Join(pathComponents)}' in file system '{_fileSystem.GetType().Name}': {e.Message}")));
+        }
+    }
+
+    public Task<Result> SetComment(string[] pathComponents, string comment)
+    {
+        return Task.FromResult(new Result(new Error(
+            $"Setting comment is not supported for file system '{_fileSystem.GetType().Name}'")));
+    }
+
     public Task<Result> CreateLink(string[] pathComponents, string linkPath)
     {
         return Task.FromResult(new Result(new Error(

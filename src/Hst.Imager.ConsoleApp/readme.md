@@ -36,6 +36,9 @@ Hst Imager console comes with following features:
   - Extract directories and files from source to destination file system.
   - Create a directory in a file system.
   - Set attributes or protection bits of directories and files in a file system.
+  - Set date of directories and files in a file system.
+  - Set comment of directories and files in an Amiga file system.
+  - Create links to directories and files in an Amiga file system.
 - Amiga Disk File:
   - Create ADF disk image file.
 - Master Boot Record:
@@ -794,6 +797,72 @@ hst.imager fs attrib 16gb.img\mbr\1\boot.ini +rh
 Example of setting script protection bit for "startup-sequence" file in local directory "dh0" written to UAE metafile used by FS-UAE Amiga emulator:
 ```
 hst.imager fs attrib dh0\s\startup-sequence +s --uaemetadata UaeMetafile
+```
+
+### Set date of directories and files in a file system
+
+Sets date of directories and files in Amiga, FAT, exFAT and NTFS file systems and local directories.
+Date is local time in format `yyyy-MM-dd`, `yyyy-MM-dd HH:mm` or `yyyy-MM-dd HH:mm:ss`. Use `now` for current date and time. Amiga file systems support dates from 1978-01-01.
+A path to a directory sets date of the directory, a path with wildcard sets date of matching entries and `--recursive` also sets date of entries in subdirectories.
+Date is also updated in UAE metafiles, if they exist for local directories and files. UAEFSDB doesn't store dates.
+
+Example of displaying usage for setting date in a file system:
+```
+hst.imager fs date --help
+```
+
+Example of setting date for "startup-sequence" file in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs date 16gb.img\rdb\dh0\s\startup-sequence "1993-04-05 06:07:08"
+```
+
+Example of setting current date and time for "c" directory and all files and subdirectories in it in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs date 16gb.img\rdb\dh0\c now --recursive
+```
+
+### Set comment of directories and files in a file system
+
+Sets comment of directories and files in Amiga file systems. Comments can have up to 79 characters and an empty comment `""` removes the comment.
+Comments for local directories and files are written to UAE metadata using the type already used in the directory or UAEFSDB, if none is used. Use `--uaemetadata` to set type of UAE metadata.
+A path to a directory sets comment of the directory, a path with wildcard sets comment of matching entries and `--recursive` also sets comment of entries in subdirectories.
+
+Fast File System with long filenames (DOS\6 and DOS\7) has limitations: an existing comment can't be removed, and some comments can't be set depending on length of the name and current comment. An error is shown and the comment is not changed, when it's not supported.
+
+Example of displaying usage for setting comment in a file system:
+```
+hst.imager fs comment --help
+```
+
+Example of setting comment for "startup-sequence" file in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs comment 16gb.img\rdb\dh0\s\startup-sequence "Modified for WHDLoad"
+```
+
+Example of removing comment for all files in "c" directory in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs comment 16gb.img\rdb\dh0\c\* ""
+```
+
+### Create link to directory or file in a file system
+
+Creates a link to an existing directory or file in an Amiga file system. Links are hard links, except for Smart File System, which creates soft links.
+Target path is a path in the same file system using `/` as separator. It's relative to the directory of the link or absolute, if it starts with `/`.
+Links are currently not listed by `fs dir` and are skipped by other file system commands like `fs copy`, `fs attrib`, `fs date` and `fs comment`.
+
+Example of displaying usage for creating a link in a file system:
+```
+hst.imager fs mklink --help
+```
+
+Example of creating link "list" in "c" directory to "dir" file in same directory in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs mklink 16gb.img\rdb\dh0\c\list dir
+```
+
+Example of creating link "docs" in root directory to "help" directory in "work" directory in 16GB img image file Rigid Disk Block partition DH0:
+```
+hst.imager fs mklink 16gb.img\rdb\dh0\docs /work/help
 ```
 
 ## ADF commands

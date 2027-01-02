@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Hst.Amiga.FileSystems;
+using Hst.Amiga.FileSystems.FastFileSystem;
 using Hst.Core;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.FileSystems;
@@ -402,6 +403,93 @@ public class AmigaVolume : IVolume
         return new Result<int>(protectionBits);
     }
 
+    /// <summary>
+    /// Update existing entry using its name in current directory.
+    /// </summary>
+    private async Task<Result> UpdateEntry(string[] pathComponents, string infoName,
+        Func<Hst.Amiga.FileSystems.Entry, Task<Result>> update)
+    {
+        if (pathComponents.Length == 0)
+        {
+            return new Result(new Error($"{infoName} can't be set for root directory of Amiga volume"));
+        }
+
+        var changeDirectoryResult = await ChangeDirectory(pathComponents[..^1]);
+        if (changeDirectoryResult.IsFaulted)
+        {
+            return changeDirectoryResult;
+        }
+
+        var entry = await FindEntryInCurrentDirectory(pathComponents[^1]);
+        if (entry == null)
+        {
+            return new Result(CreatePathNotFoundError(pathComponents));
+        }
+
+        try
+        {
+            return await update(entry);
+        }
+        catch (Exception e)
+        {
+            return new Result(new Error(
+                $"{infoName} can't be set for '{MediaPath.Join(pathComponents)}': {e.Message}"));
+        }
+    }
+
+    public Task<Result> SetDate(string[] pathComponents, DateTime date) =>
+        UpdateEntry(pathComponents, "Date", async entry =>
+        {
+            await _fileSystemVolume.SetDate(entry.Name, date);
+            return new Result();
+        });
+
+    public Task<Result> SetComment(string[] pathComponents, string comment) =>
+        UpdateEntry(pathComponents, "Comment", async entry =>
+        {
+            var currentComment = entry.Comment ?? string.Empty;
+            if (comment.Equals(currentComment, StringComparison.Ordinal))
+            {
+                return new Result();
+            }
+
+            if (IsLongNameFileSystem && !CanSetLongNameComment(entry.Name.Length, currentComment.Length,
+                    comment.Length))
+            {
+                return new Result(new Error(comment.Length == 0
+                    ? $"Removing comment of '{MediaPath.Join(pathComponents)}' is not supported for Fast File System with long filenames (DOS\\6 and DOS\\7)"
+                    : $"Setting comment with {comment.Length} characters for '{MediaPath.Join(pathComponents)}' is not supported for Fast File System with long filenames (DOS\\6 and DOS\\7) because of length of its name and current comment"));
+            }
+
+            await _fileSystemVolume.SetComment(entry.Name, comment);
+            return new Result();
+        });
+
+    /// <summary>
+    /// Volume is Fast File System with long filenames (DOS\6 and DOS\7).
+    /// </summary>
+    private bool IsLongNameFileSystem =>
+        _fileSystemVolume is FastFileSystemVolume { MaxFileNameLength: > 30 };
+
+    /// <summary>
+    /// Long name file systems store name and comment together in entry block, if there is room for both. Otherwise
+    /// comment is stored in a comment block. Fast file system volume in Hst.Amiga v1.0.300 doesn't clear a comment
+    /// in entry block, keeps reference to a comment block after it's freed and overwrites last characters of a
+    /// comment filling the entry block. Comments requiring any of these are not set to avoid damaging file system.
+    /// </summary>
+    private static bool CanSetLongNameComment(int nameLength, int currentCommentLength, int commentLength)
+    {
+        // entry block has 112 bytes for name and comment including a length byte for each
+        var maxEntryBlockCommentLength = 110 - nameLength;
+
+        // comments up to 2 characters longer are also stored in entry block, but doesn't have room for them
+        var usesCommentBlock = commentLength > maxEntryBlockCommentLength + 2;
+        var currentUsesCommentBlock = currentCommentLength > maxEntryBlockCommentLength + 2;
+
+        return usesCommentBlock ||
+               (commentLength > 0 && commentLength <= maxEntryBlockCommentLength && !currentUsesCommentBlock);
+    }
+
     public async Task<Result> CreateLink(string[] pathComponents, string linkPath)
     {
         if (pathComponents.Length == 0)
@@ -415,7 +503,22 @@ public class AmigaVolume : IVolume
             return changeDirectoryResult;
         }
 
-        await _fileSystemVolume.CreateLink(pathComponents[^1], linkPath);
+        if (await FindEntryInCurrentDirectory(pathComponents[^1]) != null)
+        {
+            return new Result(new PathExistsError($"Path already exists '{MediaPath.Join(pathComponents)}'"));
+        }
+
+        try
+        {
+            await _fileSystemVolume.CreateLink(pathComponents[^1], linkPath);
+        }
+        catch (Exception e)
+        {
+            // creating link may have changed current directory to resolve link path
+            _currentPathKnown = false;
+            return new Result(new Error(
+                $"Link '{MediaPath.Join(pathComponents)}' to '{linkPath}' can't be created: {e.Message}"));
+        }
 
         return new Result();
     }

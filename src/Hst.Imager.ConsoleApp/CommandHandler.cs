@@ -865,6 +865,29 @@ namespace Hst.Imager.ConsoleApp
             await Execute(command);
         }
         
+        public static async Task FsDate(string path, string date, bool recursive, UaeMetadata uaeMetadata)
+        {
+            using var commandHelper = GetCommandHelper(useCache: true);
+            var command = new FsDateCommand(commandHelper, await GetPhysicalDrives(), path, date, recursive,
+                uaeMetadata);
+            await Execute(command);
+        }
+
+        public static async Task FsComment(string path, string comment, bool recursive, UaeMetadata uaeMetadata)
+        {
+            using var commandHelper = GetCommandHelper(useCache: true);
+            var command = new FsCommentCommand(commandHelper, await GetPhysicalDrives(), path, comment, recursive,
+                uaeMetadata);
+            await Execute(command);
+        }
+
+        public static async Task FsMkLink(string linkPath, string targetPath)
+        {
+            using var commandHelper = GetCommandHelper(useCache: true);
+            var command = new FsMkLinkCommand(commandHelper, await GetPhysicalDrives(), linkPath, targetPath);
+            await Execute(command);
+        }
+
         public static async Task FsCopy(string srcPath, string destPath, bool recursive, bool skipAttributes, bool quiet,
             UaeMetadata uaeMetadata, bool makeDirectory, bool forceOverwrite)
         {

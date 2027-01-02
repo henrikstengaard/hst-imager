@@ -20,6 +20,9 @@ public static class FsCommandFactory
         command.Add(CreateFsMkDir());
         command.Add(CreateFsDelete());
         command.Add(CreateFsAttrib());
+        command.Add(CreateFsDate());
+        command.Add(CreateFsComment());
+        command.Add(CreateFsMkLink());
 
         return command;
     }
@@ -358,6 +361,113 @@ public static class FsCommandFactory
         command.Add(attributesOption);
         command.Add(uaeMetadataOption);
         command.Add(removeHiddenOption);
+
+        return command;
+    }
+
+    private static Command CreateFsDate()
+    {
+        var pathArgument = new Argument<string>("Path")
+        {
+            Description = "Path to directory or file to set date for locally, in physical drive or image file."
+        };
+
+        var dateArgument = new Argument<string>("Date")
+        {
+            Description = "Date to set as local time in format 'yyyy-MM-dd', 'yyyy-MM-dd HH:mm', 'yyyy-MM-dd HH:mm:ss' or 'now' for current date and time."
+        };
+
+        var recursiveOption = new Option<bool>("--recursive", ["-r"])
+        {
+            Description = "Recursively set date of files and sub-directories.",
+            DefaultValueFactory = (ArgumentResult _) => false
+        };
+
+        var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
+        {
+            Description = "Type of UAE metadata used by local directories and files. Date is updated in existing UAE metafiles, when Auto or UaeMetafile is used. UAEFSDB doesn't store dates.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
+        };
+
+        var command = new Command("date", "Set date of a directory or file.");
+        command.SetAction(ctx =>
+        {
+            var path = ctx.GetValue(pathArgument);
+            var date = ctx.GetValue(dateArgument);
+            var recursive = ctx.GetValue(recursiveOption);
+            var uaeMetadata = ctx.GetValue(uaeMetadataOption);
+            return CommandHandler.FsDate(path, date, recursive, uaeMetadata);
+        });
+        command.Add(pathArgument);
+        command.Add(dateArgument);
+        command.Add(recursiveOption);
+        command.Add(uaeMetadataOption);
+
+        return command;
+    }
+
+    private static Command CreateFsComment()
+    {
+        var pathArgument = new Argument<string>("Path")
+        {
+            Description = "Path to directory or file to set comment for locally, in physical drive or image file."
+        };
+
+        var commentArgument = new Argument<string>("Comment")
+        {
+            Description = "Comment to set with up to 79 characters. Empty comment \"\" removes comment."
+        };
+
+        var recursiveOption = new Option<bool>("--recursive", ["-r"])
+        {
+            Description = "Recursively set comment of files and sub-directories.",
+            DefaultValueFactory = (ArgumentResult _) => false
+        };
+
+        var uaeMetadataOption = new Option<UaeMetadata>("--uaemetadata", ["-uae"])
+        {
+            Description = "Type of UAE metadata to write comment to for local directories and files. Auto writes the type already used in directory, UAEFSDB if none is used.",
+            DefaultValueFactory = (ArgumentResult _) => UaeMetadata.Auto
+        };
+
+        var command = new Command("comment", "Set comment of a directory or file in Amiga file systems or in UAE metadata for local directories.");
+        command.SetAction(ctx =>
+        {
+            var path = ctx.GetValue(pathArgument);
+            var comment = ctx.GetValue(commentArgument);
+            var recursive = ctx.GetValue(recursiveOption);
+            var uaeMetadata = ctx.GetValue(uaeMetadataOption);
+            return CommandHandler.FsComment(path, comment, recursive, uaeMetadata);
+        });
+        command.Add(pathArgument);
+        command.Add(commentArgument);
+        command.Add(recursiveOption);
+        command.Add(uaeMetadataOption);
+
+        return command;
+    }
+
+    private static Command CreateFsMkLink()
+    {
+        var linkPathArgument = new Argument<string>("LinkPath")
+        {
+            Description = "Path to link to create in physical drive or image file."
+        };
+
+        var targetPathArgument = new Argument<string>("TargetPath")
+        {
+            Description = "Path to existing directory or file in same file system to link to using '/' as separator. Path is relative to directory of link or absolute, if it starts with '/', e.g. file.txt or /dir/file.txt."
+        };
+
+        var command = new Command("mklink", "Create a link to a directory or file in an Amiga file system.");
+        command.SetAction(ctx =>
+        {
+            var linkPath = ctx.GetValue(linkPathArgument);
+            var targetPath = ctx.GetValue(targetPathArgument);
+            return CommandHandler.FsMkLink(linkPath, targetPath);
+        });
+        command.Add(linkPathArgument);
+        command.Add(targetPathArgument);
 
         return command;
     }

@@ -8,18 +8,24 @@ using Hst.Imager.Core.Volumes;
 
 namespace Hst.Imager.Core.Commands.FsCommands;
 
+/// <summary>
+/// Create link in Amiga file system.
+/// </summary>
+/// <param name="linkPath">Path to link to create in physical drive or image file.</param>
+/// <param name="targetPath">Path to existing entry in same file system relative to directory of link or absolute
+/// starting with "/".</param>
 public class FsMkLinkCommand(ICommandHelper commandHelper,
-    IEnumerable<IPhysicalDrive> physicalDrives, string fromPath, string toPath)
+    IEnumerable<IPhysicalDrive> physicalDrives, string linkPath, string targetPath)
     : FsCommandBase(commandHelper, physicalDrives)
 {
     public override async Task<Result> Execute(CancellationToken token)
     {
-        OnInformationMessage($"Creating link from path '{fromPath}' to path '{toPath}'");
+        OnInformationMessage($"Creating link '{linkPath}' to '{targetPath}'");
 
         using var appCache = new MemoryAppCache();
         using var volumeFactory = CreateVolumeFactory(new UaeMetadataHelper(appCache), UaeMetadata.None);
 
-        var volumePathResult = await volumeFactory.Open(fromPath, VolumeAccess.Write);
+        var volumePathResult = await volumeFactory.Open(linkPath, VolumeAccess.Write);
         if (volumePathResult.IsFaulted)
         {
             return new Result(volumePathResult.Error);
@@ -27,7 +33,7 @@ public class FsMkLinkCommand(ICommandHelper commandHelper,
 
         var (volume, pathComponents) = volumePathResult.Value;
 
-        var createLinkResult = await volume.CreateLink(pathComponents, toPath);
+        var createLinkResult = await volume.CreateLink(pathComponents, targetPath);
         if (createLinkResult.IsFaulted)
         {
             return createLinkResult;

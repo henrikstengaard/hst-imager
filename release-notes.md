@@ -1,5 +1,12 @@
 # Release notes
 
+## v2.3
+
+Hst Imager console:
+- Add fs date command to set date of directories and files in Amiga, FAT, exFAT and NTFS file systems and local directories.
+- Add fs comment command to set or remove comment of directories and files in Amiga file systems and in UAE metadata for local directories.
+- Add fs mklink command to create links to directories and files in Amiga file systems.
+
 ## v2.2
 
 Hst Imager Gui:

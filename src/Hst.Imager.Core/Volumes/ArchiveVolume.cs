@@ -222,6 +222,12 @@ public class ArchiveVolume : IVolume
     public Task<Result<int>> SetAttributes(string[] pathComponents, AttributesChange attributesChange) =>
         Task.FromResult(VolumeEntryHelper.CreateReadOnlyResult<int>(this, "Set attributes"));
 
+    public Task<Result> SetDate(string[] pathComponents, DateTime date) =>
+        Task.FromResult(VolumeEntryHelper.CreateReadOnlyResult(this, "Set date"));
+
+    public Task<Result> SetComment(string[] pathComponents, string comment) =>
+        Task.FromResult(VolumeEntryHelper.CreateReadOnlyResult(this, "Set comment"));
+
     public Task<Result> CreateLink(string[] pathComponents, string linkPath) =>
         Task.FromResult(VolumeEntryHelper.CreateReadOnlyResult(this, "Create link"));
 

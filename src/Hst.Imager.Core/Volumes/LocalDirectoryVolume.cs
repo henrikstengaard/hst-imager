@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Hst.Amiga.DataTypes.UaeMetafiles;
 using Hst.Amiga.FileSystems;
 using Hst.Core;
 using Hst.Imager.Core.Commands;
@@ -534,6 +535,77 @@ public class LocalDirectoryVolume(Media media, UaeMetadataHelper uaeMetadataHelp
             default:
                 return new Result<int>(new Error($"Unsupported attributes mode '{attributesChange.Mode}'"));
         }
+    }
+
+    public async Task<Result> SetDate(string[] pathComponents, DateTime date)
+    {
+        var (localPath, _) = await ResolveLocalPath(pathComponents);
+
+        if (!Exists(localPath))
+        {
+            return new Result(CreatePathNotFoundError(pathComponents));
+        }
+
+        try
+        {
+            if (Directory.Exists(localPath))
+            {
+                Directory.SetLastWriteTime(localPath, date);
+            }
+            else
+            {
+                File.SetLastWriteTime(localPath, date);
+            }
+
+            // only uae metafiles store date, which is updated to keep it same as local date
+            var uaeMetafilePath = string.Concat(localPath,
+                Amiga.DataTypes.UaeMetafiles.Constants.UaeMetafileExtension);
+            if (UaeMetadata is UaeMetadata.Auto or UaeMetadata.UaeMetafile && File.Exists(uaeMetafilePath))
+            {
+                var uaeMetafile = UaeMetafileReader.Read(await File.ReadAllBytesAsync(uaeMetafilePath));
+                uaeMetafile.Date = date;
+                await File.WriteAllBytesAsync(uaeMetafilePath, UaeMetafileWriter.Build(uaeMetafile));
+            }
+        }
+        catch (Exception e)
+        {
+            return new Result(new Error($"Date can't be set for '{localPath}': {e.Message}"));
+        }
+
+        return new Result();
+    }
+
+    public async Task<Result> SetComment(string[] pathComponents, string comment)
+    {
+        if (UaeMetadata == UaeMetadata.None)
+        {
+            return new Result(new Error("UAE metadata is required to set comment in local directory"));
+        }
+
+        var (localPath, uaeMetadataEntry) = await ResolveLocalPath(pathComponents);
+
+        if (!Exists(localPath))
+        {
+            return new Result(CreatePathNotFoundError(pathComponents));
+        }
+
+        // uae metadata is not created to remove a comment
+        if (string.IsNullOrEmpty(comment) && string.IsNullOrEmpty(uaeMetadataEntry?.Comment))
+        {
+            return new Result();
+        }
+
+        var dirPath = Path.GetDirectoryName(localPath) ?? string.Empty;
+        var normalName = Path.GetFileName(localPath);
+        var amigaName = uaeMetadataEntry != null ? uaeMetadataEntry.UaePathComponents[^1] : normalName;
+        var date = uaeMetadataEntry?.Date ?? (File.Exists(localPath)
+            ? File.GetLastWriteTime(localPath)
+            : Directory.GetLastWriteTime(localPath));
+
+        await UaeMetadataHelper.WriteUaeMetadata(await GetWriteUaeMetadata(dirPath), dirPath, amigaName,
+            normalName, uaeMetadataEntry?.ProtectionBits, date, comment);
+
+        return new Result();
     }
 
     public Task<Result> CreateLink(string[] pathComponents, string linkPath)
