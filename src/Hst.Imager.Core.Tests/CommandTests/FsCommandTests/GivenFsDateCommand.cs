@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Hst.Amiga.DataTypes.UaeMetafiles;
 using Hst.Imager.Core.Commands;
 using Hst.Imager.Core.Commands.FsCommands;
-using Hst.Imager.Core.Commands.GptCommands;
 using Hst.Imager.Core.Models;
 using Hst.Imager.Core.UaeMetadatas;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -130,17 +129,9 @@ public class GivenFsDateCommand : FsEntryCommandTestBase
     {
         // arrange - gpt disk formatted with file system
         using var testCommandHelper = new TestCommandHelper();
-        var diskPath = $"{Guid.NewGuid()}.vhd";
-        testCommandHelper.AddTestMedia(diskPath, 0);
-        await TestHelper.CreateGptDisk(testCommandHelper, diskPath, 100 * 1024 * 1024);
-        var addResult = await new GptPartAddCommand(new NullLogger<GptPartAddCommand>(), testCommandHelper, [],
-            diskPath, fileSystem, "TEST", new Size(0, Unit.Bytes), null, null).Execute(CancellationToken.None);
-        Assert.True(addResult.IsSuccess, addResult.Error?.Message);
-        var formatResult = await new GptPartFormatCommand(new NullLogger<GptPartFormatCommand>(), testCommandHelper,
-            [], diskPath, 1, Enum.Parse<GptPartType>(fileSystem, true), "TEST").Execute(CancellationToken.None);
-        Assert.True(formatResult.IsSuccess, formatResult.Error?.Message);
+        var rootPath = await CreateGptMedia(testCommandHelper, fileSystem);
 
-        await AssertDateIsSet(testCommandHelper, Path.Combine(diskPath, "gpt", "1"));
+        await AssertDateIsSet(testCommandHelper, rootPath);
     }
 
     private static async Task AssertDateIsSet(TestCommandHelper testCommandHelper, string rootPath)

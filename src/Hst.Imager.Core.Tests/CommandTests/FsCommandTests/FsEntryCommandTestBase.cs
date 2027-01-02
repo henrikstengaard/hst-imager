@@ -9,7 +9,9 @@ using Hst.Amiga.RigidDiskBlocks;
 using Hst.Core.Extensions;
 using Hst.Imager.Core.Caching;
 using Hst.Imager.Core.Commands;
+using Hst.Imager.Core.Commands.GptCommands;
 using Hst.Imager.Core.Commands.RdbCommands;
+using Hst.Imager.Core.Models;
 using Hst.Imager.Core.Models.FileSystems;
 using Hst.Imager.Core.UaeMetadatas;
 using Hst.Imager.Core.Volumes;
@@ -79,6 +81,24 @@ public abstract class FsEntryCommandTestBase
     }
 
     /// <summary>
+    /// Create Guid Partition Table disk with a formatted partition.
+    /// </summary>
+    /// <returns>Path to root directory of file system.</returns>
+    protected static async Task<string> CreateGptMedia(TestCommandHelper testCommandHelper, string fileSystem)
+    {
+        var diskPath = $"{Guid.NewGuid()}.vhd";
+        testCommandHelper.AddTestMedia(diskPath, 0);
+        await TestHelper.CreateGptDisk(testCommandHelper, diskPath, 100 * 1024 * 1024);
+        var addResult = await new GptPartAddCommand(new NullLogger<GptPartAddCommand>(), testCommandHelper, [],
+            diskPath, fileSystem, "TEST", new Models.Size(0, Unit.Bytes), null, null).Execute(CancellationToken.None);
+        Assert.True(addResult.IsSuccess, addResult.Error?.Message);
+        var formatResult = await new GptPartFormatCommand(new NullLogger<GptPartFormatCommand>(), testCommandHelper,
+            [], diskPath, 1, Enum.Parse<GptPartType>(fileSystem, true), "TEST").Execute(CancellationToken.None);
+        Assert.True(formatResult.IsSuccess, formatResult.Error?.Message);
+        return Path.Combine(diskPath, "gpt", "1");
+    }
+
+    /// <summary>
     /// Create directories and files. Directories end with "/".
     /// </summary>
     protected static async Task CreateEntries(TestCommandHelper testCommandHelper, string rootPath, string[] paths)
@@ -122,6 +142,23 @@ public abstract class FsEntryCommandTestBase
         var entryResult = await volume.GetEntry(pathComponents);
         Assert.True(entryResult.IsSuccess, entryResult.Error?.Message);
         return entryResult.Value;
+    }
+
+    /// <summary>
+    /// List names of entries in directory from volume opened again.
+    /// </summary>
+    protected static async Task<string[]> ListEntryNames(TestCommandHelper testCommandHelper, string path)
+    {
+        testCommandHelper.ClearActiveMedias();
+
+        using var appCache = new MemoryAppCache();
+        using var volumeFactory = new VolumeFactory(testCommandHelper, [], new UaeMetadataHelper(appCache));
+        var volumePathResult = await volumeFactory.Open(path, VolumeAccess.Read);
+        Assert.True(volumePathResult.IsSuccess, volumePathResult.Error?.Message);
+        var (volume, pathComponents) = volumePathResult.Value;
+        var entriesResult = await volume.ListEntries(pathComponents);
+        Assert.True(entriesResult.IsSuccess, entriesResult.Error?.Message);
+        return entriesResult.Value.Select(x => x.Name).ToArray();
     }
 
     protected static string GetComment(Entry entry) =>
