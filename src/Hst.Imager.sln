@@ -30,13 +30,6 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Info", "Info", "{E8B8AF9B-C
 		..\todo.md = ..\todo.md
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Build", "Build", "{F50E0629-60B0-4B24-AD41-C3F4F27CA364}"
-	ProjectSection(SolutionItems) = preProject
-		build-neutralinojs-app.ps1 = build-neutralinojs-app.ps1
-		publish-windows-neutralinojs-app.ps1 = publish-windows-neutralinojs-app.ps1
-		run-neutralinojs-app.ps1 = run-neutralinojs-app.ps1
-	EndProjectSection
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Hst.Imager.ConsoleApp.Tests", "Hst.Imager.ConsoleApp.Tests\Hst.Imager.ConsoleApp.Tests.csproj", "{B76427A4-34A3-450A-B41C-DB376FA2EBEC}"
 EndProject
 Global

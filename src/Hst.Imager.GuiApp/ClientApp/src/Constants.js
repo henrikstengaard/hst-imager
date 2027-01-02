@@ -1,1 +1,0 @@
-export const HST_IMAGER_VERSION = '0.1.0'

@@ -93,7 +93,7 @@ public static class User
             }
             else
             {
-                // elevate same way as gui app starts its elevated worker (pkexec on linux)
+                // restart elevated using pkexec on linux
                 var processStartInfo = ElevateHelper.GetElevatedProcessStartInfo(
                     $"{Constants.AppName} needs administrator privileges for raw disk access", exe,
                     JoinArguments(args), Path.GetDirectoryName(exe), settings.DebugMode);

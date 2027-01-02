@@ -1,1 +1,0 @@
-Hst Imager readme

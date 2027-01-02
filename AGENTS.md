@@ -16,8 +16,7 @@ All .NET code lives under `src/` and is built from `src/Hst.Imager.sln`.
 | --- | --- |
 | `Hst.Imager.Core` | All imaging logic: commands (`Commands/`), physical drive access per OS (`PhysicalDrives/`), partition tables, file systems, compression, sparse files, UAE metadata. UI-agnostic. |
 | `Hst.Imager.ConsoleApp` | CLI built on `System.CommandLine`. `*CommandFactory.cs` define commands/options, `CommandHandler.cs` maps them to Core commands, `Presenters/` format output. Usage documented in `usage.md`. |
-| `Hst.Imager.AvaloniaApp` | New GUI (Avalonia 12 + ReactiveUI, MVVM): `Views/` (`.axaml`), `ViewModels/`, `Services/` (`ImagingService` wraps Core commands), `Controls/`. Packaged with Velopack. This is the GUI that is released. |
-| `Hst.Imager.GuiApp` | Legacy GUI (ASP.NET Core + SignalR + Electron.NET, React/MUI client in `ClientApp/`). Being replaced by the Avalonia app. |
+| `Hst.Imager.AvaloniaApp` | GUI (Avalonia 12 + ReactiveUI, MVVM): `Views/` (`.axaml`), `ViewModels/`, `Services/` (`ImagingService` wraps Core commands), `Controls/`. Packaged with Velopack. |
 | `Hst.Imager.Core.Tests` | xUnit tests for Core. |
 | `Hst.Imager.ConsoleApp.Tests` | xUnit tests for CLI parsing. |
 
@@ -52,7 +51,6 @@ dotnet test --no-build -m:1
 - Both the console app and the Avalonia app are thin front-ends over Core commands. Put behavior in Core so both front-ends share it; add a CLI option when a new capability is added to a command.
 - Amiga-specific functionality largely comes from the `Hst.Amiga`, `Hst.Core` and `hst.compression` NuGet packages (maintained by the same author). Disk/container support uses `LTRData.DiscUtils.*`.
 - Avalonia app: views bind with compiled bindings (`AvaloniaUseCompiledBindingsByDefault`), view models derive from `ViewModelBase` (`ReactiveObject`), services are registered via `Microsoft.Extensions.DependencyInjection`.
-- The Avalonia app must provide the same tasks and behavior as the legacy GuiApp (functional parity), but does not need to replicate its UI exactly.
 
 ## Code conventions
 
