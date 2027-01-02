@@ -36,9 +36,9 @@ Hst Imager comes as a gui and a console version.
 
 ### Gui
 
-[<img src="assets/hst-imager-gui.png" width="50%" alt="Hst Imager Gui" />](src/Hst.Imager.GuiApp#hst-imager-gui)
+[<img src="assets/hst-imager-gui.png" width="50%" alt="Hst Imager Gui" />](src/Hst.Imager.AvaloniaApp#hst-imager-gui)
 
-See [Hst Imager Gui](src/Hst.Imager.GuiApp#hst-imager-gui) page for installation and usage of Hst Imager Gui.
+See [Hst Imager Gui](src/Hst.Imager.AvaloniaApp#hst-imager-gui) page for installation and usage of Hst Imager Gui.
 
 ### Console
 
